@@ -51,6 +51,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
+import network.zamolxis.app.data.repository.DeliveryStatusWriter
 import network.zamolxis.app.data.repository.PqKeyRepository
 import network.zamolxis.app.service.pq.PqMessageSealer
 import network.zamolxis.app.service.pq.SealedPayload
@@ -156,6 +157,9 @@ class MessagingViewModelImageLoadingTest {
                     },
                     pqKeyRepository = mockk<PqKeyRepository>().also {
                         coEvery { it.keyChangeFingerprints(any()) } returns null
+                    },
+                    deliveryStatusWriter = mockk<DeliveryStatusWriter>().also {
+                        coEvery { it.record(any(), any()) } returns DeliveryStatusWriter.Outcome.APPLIED
                     },
                 )
             advanceUntilIdle()

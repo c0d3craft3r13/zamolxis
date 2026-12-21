@@ -116,10 +116,18 @@ chaquopy {
             install(rootProject.file("vendor/python/LXMF").absolutePath)
             install(rootProject.file("vendor/python/ble-reticulum").absolutePath)
 
-            install("cryptography>=42.0.0")
+            // Pinned, not ranged. The two installs below are the only packages this
+            // build still pulls from PyPI, and the whole point of vendoring the rest
+            // was that a build must not change because somebody else published a new
+            // release. `cryptography>=42.0.0` and an unversioned `u-msgpack-python`
+            // reopened exactly that door: both carry the crypto and wire-format code
+            // paths of the messenger. These are the versions the audited builds
+            // actually resolved and shipped -- raise them deliberately, with a build
+            // and a test run, never by letting the range drift.
+            install("cryptography==42.0.8")
 
             // msgpack — Sideband-compatible telemetry + LXST signalling wire format.
-            install("u-msgpack-python")
+            install("u-msgpack-python==2.8.0")
         }
 
         // .pyc precompilation requires an exact-minor buildPython on every build

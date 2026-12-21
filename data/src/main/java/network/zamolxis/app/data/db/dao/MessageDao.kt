@@ -106,6 +106,33 @@ interface MessageDao {
         status: String,
     )
 
+    /**
+     * Move an outgoing message from [expected] to [next], and report how many rows
+     * that moved.
+     *
+     * Compare-and-set, because two processes write this column: the `:reticulum`
+     * service persists every delivery-status event so a proof is not lost while no
+     * chat screen is open, and the UI process writes the same events while a
+     * conversation is on screen. Each decides whether a transition is allowed from
+     * a value it read earlier, so an unconditional UPDATE lets the slower one
+     * reinstate a status the other has already moved past -- "failed" landing back
+     * on top of a confirmed "delivered". Matching on the status the caller judged
+     * makes the write fail instead, and a returned 0 means "read it again".
+     */
+    @Query(
+        """
+        UPDATE messages SET status = :next
+        WHERE id = :messageId AND identityHash = :identityHash
+          AND isFromMe = 1 AND status = :expected
+        """,
+    )
+    suspend fun compareAndSetStatus(
+        messageId: String,
+        identityHash: String,
+        expected: String,
+        next: String,
+    ): Int
+
     @Query(
         """
         UPDATE messages

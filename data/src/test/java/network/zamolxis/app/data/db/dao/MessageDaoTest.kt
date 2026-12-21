@@ -36,6 +36,7 @@ class MessageDaoTest {
 
     companion object {
         private const val IDENTITY_HASH = "identity_hash_12345678901234567"
+        private const val OTHER_IDENTITY_HASH = "identity_hash_98765432109876543"
         private const val PEER_HASH = "peer_hash_123456789012345678901"
         private const val DEST_HASH = "dest_hash_123456789012345678901"
     }
@@ -200,6 +201,157 @@ class MessageDaoTest {
 
             val retrieved = messageDao.getMessageById("msg1", IDENTITY_HASH)
             assertEquals(fieldsJson, retrieved?.fieldsJson)
+        }
+
+    // ========== compareAndSetStatus Tests ==========
+
+    @Test
+    fun `compareAndSetStatus returns one and writes next status when expectation matches`() =
+        runTest {
+            messageDao.insertMessage(createTestMessage(id = "msg1", status = "sent"))
+
+            val updated =
+                messageDao.compareAndSetStatus(
+                    messageId = "msg1",
+                    identityHash = IDENTITY_HASH,
+                    expected = "sent",
+                    next = "delivered",
+                )
+
+            assertEquals("matching expected status should update exactly one row", 1, updated)
+            assertEquals(
+                "delivered",
+                messageDao.getMessageById("msg1", IDENTITY_HASH)?.status,
+            )
+        }
+
+    @Test
+    fun `compareAndSetStatus returns zero and leaves row when expected status does not match`() =
+        runTest {
+            messageDao.insertMessage(createTestMessage(id = "msg1", status = "delivered"))
+
+            val updated =
+                messageDao.compareAndSetStatus(
+                    messageId = "msg1",
+                    identityHash = IDENTITY_HASH,
+                    expected = "sent",
+                    next = "failed",
+                )
+
+            assertEquals("stale expected status must update zero rows", 0, updated)
+            assertEquals(
+                "delivered",
+                messageDao.getMessageById("msg1", IDENTITY_HASH)?.status,
+            )
+        }
+
+    @Test
+    fun `compareAndSetStatus returns zero for unknown message id`() =
+        runTest {
+            val updated =
+                messageDao.compareAndSetStatus(
+                    messageId = "nonexistent",
+                    identityHash = IDENTITY_HASH,
+                    expected = "sent",
+                    next = "delivered",
+                )
+
+            assertEquals("unknown message id must update zero rows", 0, updated)
+        }
+
+    @Test
+    fun `compareAndSetStatus returns zero when identity hash does not match`() =
+        runTest {
+            messageDao.insertMessage(createTestMessage(id = "msg1", status = "sent"))
+
+            val updated =
+                messageDao.compareAndSetStatus(
+                    messageId = "msg1",
+                    identityHash = OTHER_IDENTITY_HASH,
+                    expected = "sent",
+                    next = "delivered",
+                )
+
+            assertEquals("wrong identity hash must update zero rows", 0, updated)
+            assertEquals(
+                "sent",
+                messageDao.getMessageById("msg1", IDENTITY_HASH)?.status,
+            )
+        }
+
+    @Test
+    fun `compareAndSetStatus does not update incoming message even when id and hash match`() =
+        runTest {
+            messageDao.insertMessage(
+                createTestMessage(id = "msg1", isFromMe = false, status = "sent"),
+            )
+
+            val updated =
+                messageDao.compareAndSetStatus(
+                    messageId = "msg1",
+                    identityHash = IDENTITY_HASH,
+                    expected = "sent",
+                    next = "delivered",
+                )
+
+            assertEquals("incoming messages must not be updated", 0, updated)
+            assertEquals(
+                "sent",
+                messageDao.getMessageById("msg1", IDENTITY_HASH)?.status,
+            )
+        }
+
+    @Test
+    fun `compareAndSetStatus updates only outgoing row when incoming shares the same message id`() =
+        runTest {
+            val sharedId = "shared_msg_id"
+            identityDao.insert(
+                LocalIdentityEntity(
+                    identityHash = OTHER_IDENTITY_HASH,
+                    displayName = "Other Identity",
+                    destinationHash = "dest_other_hash_123456789012345678",
+                    filePath = "/test/other_identity.key",
+                    keyData = null,
+                    createdTimestamp = System.currentTimeMillis(),
+                    lastUsedTimestamp = System.currentTimeMillis(),
+                    isActive = false,
+                ),
+            )
+            conversationDao.insertConversation(
+                ConversationEntity(
+                    peerHash = PEER_HASH,
+                    identityHash = OTHER_IDENTITY_HASH,
+                    peerName = "Test Peer",
+                    lastMessage = "Hello",
+                    lastMessageTimestamp = System.currentTimeMillis(),
+                    unreadCount = 0,
+                ),
+            )
+            messageDao.insertMessage(
+                createTestMessage(id = sharedId, isFromMe = true, status = "sent"),
+            )
+            messageDao.insertMessage(
+                createTestMessage(id = sharedId, isFromMe = false, status = "sent")
+                    .copy(identityHash = OTHER_IDENTITY_HASH),
+            )
+
+            val updated =
+                messageDao.compareAndSetStatus(
+                    messageId = sharedId,
+                    identityHash = IDENTITY_HASH,
+                    expected = "sent",
+                    next = "delivered",
+                )
+
+            assertEquals("only the outgoing row for this identity should update", 1, updated)
+            assertEquals(
+                "delivered",
+                messageDao.getMessageById(sharedId, IDENTITY_HASH)?.status,
+            )
+            assertEquals(
+                "sent",
+                messageDao.getMessageById(sharedId, OTHER_IDENTITY_HASH)?.status,
+            )
         }
 
     // ========== Delete Tests ==========

@@ -47,6 +47,10 @@ internal class PeerActivityCollector(
                 }
                 launch(start = CoroutineStart.UNDISPATCHED) {
                     backend.lxmf.observeDeliveryStatus().collect { update ->
+                        // The stored status first: until this ran in the service the only
+                        // writer was the chat screen's viewModelScope, so a proof arriving
+                        // with no chat open was never persisted at all.
+                        persistence.deliveryStatusWriter.record(update.messageHash, update.status)
                         if (PeerActivityPolicy.isVerifiedDeliveryProof(update.status)) {
                             persistence.persistDeliveryProof(update.messageHash, now())
                         }

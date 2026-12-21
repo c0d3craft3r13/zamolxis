@@ -81,6 +81,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import network.zamolxis.app.data.model.MessageDeliveryStatusPolicy
+import network.zamolxis.app.data.repository.DeliveryStatusWriter
 import network.zamolxis.app.data.repository.PqKeyRepository
 import network.zamolxis.app.service.pq.PqMessageSealer
 import network.zamolxis.app.service.pq.SealedPayload
@@ -264,6 +266,7 @@ class MessagingViewModelTest {
     private lateinit var rnsTelephony: RnsTelephony
     private lateinit var pqMessageSealer: PqMessageSealer
     private lateinit var pqKeyRepository: PqKeyRepository
+    private lateinit var deliveryStatusWriter: DeliveryStatusWriter
     private lateinit var viewModel: MessagingViewModel
 
     private val testPeerHash = "abcdef0123456789abcdef0123456789" // Valid 32-char hex hash
@@ -309,6 +312,11 @@ class MessagingViewModelTest {
         stubPqMessageSealer()
         pqKeyRepository = mockk()
         coEvery { pqKeyRepository.keyChangeFingerprints(any()) } returns null
+        deliveryStatusWriter = mockk()
+        // Status writes go through the shared writer in both processes; these
+        // tests only check that the view model calls it, not what the row holds.
+        coEvery { deliveryStatusWriter.record(any(), any()) } returns
+            DeliveryStatusWriter.Outcome.APPLIED
         every { rnsTelephony.callState } returns MutableStateFlow(CallState.Idle)
 
         // Mock receivedLocationRepository to return no location by default
@@ -424,6 +432,7 @@ class MessagingViewModelTest {
                     rnsTelephony,
                     pqMessageSealer,
                     pqKeyRepository,
+                    deliveryStatusWriter,
                 ).also { it.attachmentIoDispatcher = StandardTestDispatcher(testScheduler) }
             advanceUntilIdle()
             testBody()
@@ -455,6 +464,7 @@ class MessagingViewModelTest {
             rnsTelephony,
             pqMessageSealer,
             pqKeyRepository,
+            deliveryStatusWriter,
             microphoneArbiter,
         )
 
@@ -1123,6 +1133,7 @@ class MessagingViewModelTest {
                     rnsTelephony,
                     pqMessageSealer,
                     pqKeyRepository,
+                    deliveryStatusWriter,
                 )
 
             // Attempt to send message
@@ -1608,6 +1619,7 @@ class MessagingViewModelTest {
                 rnsTelephony,
                 pqMessageSealer,
                 pqKeyRepository,
+                deliveryStatusWriter,
             )
             advanceUntilIdle()
 
@@ -1627,18 +1639,15 @@ class MessagingViewModelTest {
             // Assert: Emission completed successfully
             assertTrue("Status update emission should complete without error", emitResult.isSuccess)
 
-            // Verify: updateMessageStatus was called with retrying_propagated
-            coVerify {
-                conversationRepository.updateMessageStatus(testMessageHash, "retrying_propagated")
+            // The delivery-method change that a propagation retry implies now travels
+            // with the status write instead of being a second call from here: the
+            // service process handles the same event and has to make the same pair of
+            // changes. DeliveryStatusWriterTest covers that the method actually lands.
+            coVerify(exactly = 1) {
+                deliveryStatusWriter.record(testMessageHash, "retrying_propagated")
             }
-
-            // Verify: updateMessageDeliveryDetails was called to change deliveryMethod to "propagated"
-            coVerify {
-                conversationRepository.updateMessageDeliveryDetails(
-                    messageId = testMessageHash,
-                    deliveryMethod = "propagated",
-                    errorMessage = null,
-                )
+            coVerify(exactly = 0) {
+                conversationRepository.updateMessageDeliveryDetails(any(), any(), any())
             }
         }
 
@@ -1684,6 +1693,7 @@ class MessagingViewModelTest {
                 rnsTelephony,
                 pqMessageSealer,
                 pqKeyRepository,
+                deliveryStatusWriter,
             )
             advanceUntilIdle()
 
@@ -1705,7 +1715,7 @@ class MessagingViewModelTest {
 
             // Verify: updateMessageStatus was called with delivered
             coVerify {
-                conversationRepository.updateMessageStatus(testMessageHash, "delivered")
+                deliveryStatusWriter.record(testMessageHash, "delivered")
             }
 
             // Verify: updateMessageDeliveryDetails was NOT called (only called for retrying_propagated)
@@ -1758,6 +1768,7 @@ class MessagingViewModelTest {
                 rnsTelephony,
                 pqMessageSealer,
                 pqKeyRepository,
+                deliveryStatusWriter,
             )
             advanceUntilIdle()
 
@@ -1779,7 +1790,7 @@ class MessagingViewModelTest {
 
             // Verify: updateMessageStatus was called with failed
             coVerify {
-                conversationRepository.updateMessageStatus(testMessageHash, "failed")
+                deliveryStatusWriter.record(testMessageHash, "failed")
             }
 
             // Verify: updateMessageDeliveryDetails was NOT called (only called for retrying_propagated)
@@ -1820,6 +1831,7 @@ class MessagingViewModelTest {
                 rnsTelephony,
                 pqMessageSealer,
                 pqKeyRepository,
+                deliveryStatusWriter,
             )
             advanceUntilIdle()
 
@@ -1846,7 +1858,7 @@ class MessagingViewModelTest {
 
             // Verify: updateMessageStatus was NOT called (message not found)
             coVerify(exactly = 0) {
-                conversationRepository.updateMessageStatus(unknownMessageHash, any())
+                deliveryStatusWriter.record(unknownMessageHash, any())
             }
         }
 
@@ -1896,6 +1908,7 @@ class MessagingViewModelTest {
                     rnsTelephony,
                     pqMessageSealer,
                     pqKeyRepository,
+                    deliveryStatusWriter,
                 )
             advanceUntilIdle()
 
@@ -1915,10 +1928,18 @@ class MessagingViewModelTest {
             // Assert: Emission completed successfully
             assertTrue("Status update emission should complete without error", emitResult.isSuccess)
 
-            // Verify: updateMessageStatus was NOT called (status degradation blocked)
-            coVerify(exactly = 0) {
-                conversationRepository.updateMessageStatus(testMessageHash, "failed")
+            // The view model forwards every event to the shared writer; refusing a
+            // transition is the writer's job now, so "not written" can no longer be
+            // observed here as "not called". What this test still owns is that the
+            // event reaches the decision point exactly once, with the right arguments,
+            // and that the rule it will be judged by does refuse this transition.
+            coVerify(exactly = 1) {
+                deliveryStatusWriter.record(testMessageHash, "failed")
             }
+            assertFalse(
+                "'propagated' must not be overwritten by 'failed'",
+                MessageDeliveryStatusPolicy.accepts("propagated", "failed"),
+            )
         }
 
     @Test
@@ -1965,6 +1986,7 @@ class MessagingViewModelTest {
                     rnsTelephony,
                     pqMessageSealer,
                     pqKeyRepository,
+                    deliveryStatusWriter,
                 )
             advanceUntilIdle()
 
@@ -1984,10 +2006,18 @@ class MessagingViewModelTest {
             // Assert: Emission completed successfully
             assertTrue("Status update emission should complete without error", emitResult.isSuccess)
 
-            // Verify: updateMessageStatus was NOT called (status degradation blocked)
-            coVerify(exactly = 0) {
-                conversationRepository.updateMessageStatus(testMessageHash, "failed")
+            // The view model forwards every event to the shared writer; refusing a
+            // transition is the writer's job now, so "not written" can no longer be
+            // observed here as "not called". What this test still owns is that the
+            // event reaches the decision point exactly once, with the right arguments,
+            // and that the rule it will be judged by does refuse this transition.
+            coVerify(exactly = 1) {
+                deliveryStatusWriter.record(testMessageHash, "failed")
             }
+            assertFalse(
+                "'sent' must not be overwritten by 'failed'",
+                MessageDeliveryStatusPolicy.accepts("sent", "failed"),
+            )
         }
 
     @Test
@@ -2034,6 +2064,7 @@ class MessagingViewModelTest {
                     rnsTelephony,
                     pqMessageSealer,
                     pqKeyRepository,
+                    deliveryStatusWriter,
                 )
             advanceUntilIdle()
 
@@ -2053,10 +2084,18 @@ class MessagingViewModelTest {
             // Assert: Emission completed successfully
             assertTrue("Status update emission should complete without error", emitResult.isSuccess)
 
-            // Verify: updateMessageStatus was NOT called (status degradation blocked)
-            coVerify(exactly = 0) {
-                conversationRepository.updateMessageStatus(testMessageHash, "failed")
+            // The view model forwards every event to the shared writer; refusing a
+            // transition is the writer's job now, so "not written" can no longer be
+            // observed here as "not called". What this test still owns is that the
+            // event reaches the decision point exactly once, with the right arguments,
+            // and that the rule it will be judged by does refuse this transition.
+            coVerify(exactly = 1) {
+                deliveryStatusWriter.record(testMessageHash, "failed")
             }
+            assertFalse(
+                "'delivered' must not be overwritten by 'failed'",
+                MessageDeliveryStatusPolicy.accepts("delivered", "failed"),
+            )
         }
 
     @Test
@@ -2103,6 +2142,7 @@ class MessagingViewModelTest {
                     rnsTelephony,
                     pqMessageSealer,
                     pqKeyRepository,
+                    deliveryStatusWriter,
                 )
             advanceUntilIdle()
 
@@ -2124,7 +2164,7 @@ class MessagingViewModelTest {
 
             // Verify: updateMessageStatus WAS called (legitimate failure)
             coVerify(exactly = 1) {
-                conversationRepository.updateMessageStatus(testMessageHash, "failed")
+                deliveryStatusWriter.record(testMessageHash, "failed")
             }
         }
 
@@ -2172,6 +2212,7 @@ class MessagingViewModelTest {
                     rnsTelephony,
                     pqMessageSealer,
                     pqKeyRepository,
+                    deliveryStatusWriter,
                 )
             advanceUntilIdle()
 
@@ -2193,7 +2234,7 @@ class MessagingViewModelTest {
 
             // Verify: updateMessageStatus WAS called (status upgrade allowed)
             coVerify(exactly = 1) {
-                conversationRepository.updateMessageStatus(testMessageHash, "delivered")
+                deliveryStatusWriter.record(testMessageHash, "delivered")
             }
         }
 
@@ -2240,6 +2281,7 @@ class MessagingViewModelTest {
                     rnsTelephony,
                     pqMessageSealer,
                     pqKeyRepository,
+                    deliveryStatusWriter,
                 )
             advanceUntilIdle()
 
@@ -2257,9 +2299,18 @@ class MessagingViewModelTest {
 
             assertTrue("Status update emission should complete without error", emitResult.isSuccess)
 
-            coVerify(exactly = 0) {
-                conversationRepository.updateMessageStatus(testMessageHash, "propagated")
+            // The view model forwards every event to the shared writer; refusing a
+            // transition is the writer's job now, so "not written" can no longer be
+            // observed here as "not called". What this test still owns is that the
+            // event reaches the decision point exactly once, with the right arguments,
+            // and that the rule it will be judged by does refuse this transition.
+            coVerify(exactly = 1) {
+                deliveryStatusWriter.record(testMessageHash, "propagated")
             }
+            assertFalse(
+                "'delivered' must not be overwritten by 'propagated'",
+                MessageDeliveryStatusPolicy.accepts("delivered", "propagated"),
+            )
         }
 
     @Test
@@ -2303,6 +2354,7 @@ class MessagingViewModelTest {
                     rnsTelephony,
                     pqMessageSealer,
                     pqKeyRepository,
+                    deliveryStatusWriter,
                 )
             advanceUntilIdle()
 
@@ -2320,9 +2372,18 @@ class MessagingViewModelTest {
 
             assertTrue("Status update emission should complete without error", emitResult.isSuccess)
 
-            coVerify(exactly = 0) {
-                conversationRepository.updateMessageStatus(testMessageHash, "retrying_propagated")
+            // The view model forwards every event to the shared writer; refusing a
+            // transition is the writer's job now, so "not written" can no longer be
+            // observed here as "not called". What this test still owns is that the
+            // event reaches the decision point exactly once, with the right arguments,
+            // and that the rule it will be judged by does refuse this transition.
+            coVerify(exactly = 1) {
+                deliveryStatusWriter.record(testMessageHash, "retrying_propagated")
             }
+            assertFalse(
+                "'delivered' must not be overwritten by 'retrying_propagated'",
+                MessageDeliveryStatusPolicy.accepts("delivered", "retrying_propagated"),
+            )
         }
 
     @Test
@@ -2366,6 +2427,7 @@ class MessagingViewModelTest {
                     rnsTelephony,
                     pqMessageSealer,
                     pqKeyRepository,
+                    deliveryStatusWriter,
                 )
             advanceUntilIdle()
 
@@ -2383,9 +2445,18 @@ class MessagingViewModelTest {
 
             assertTrue("Status update emission should complete without error", emitResult.isSuccess)
 
-            coVerify(exactly = 0) {
-                conversationRepository.updateMessageStatus(testMessageHash, "sent")
+            // The view model forwards every event to the shared writer; refusing a
+            // transition is the writer's job now, so "not written" can no longer be
+            // observed here as "not called". What this test still owns is that the
+            // event reaches the decision point exactly once, with the right arguments,
+            // and that the rule it will be judged by does refuse this transition.
+            coVerify(exactly = 1) {
+                deliveryStatusWriter.record(testMessageHash, "sent")
             }
+            assertFalse(
+                "'delivered' must not be overwritten by 'sent'",
+                MessageDeliveryStatusPolicy.accepts("delivered", "sent"),
+            )
         }
 
     // ========== CONTACT TOGGLE TESTS ==========
@@ -5009,7 +5080,7 @@ class MessagingViewModelTest {
             assertTrue("retryFailedMessage should complete without error", result.isSuccess)
 
             // Should mark as pending before sending
-            coVerify { conversationRepository.updateMessageStatus("msg-123", "pending") }
+            coVerify { deliveryStatusWriter.record("msg-123", "pending") }
 
             // Should call protocol to resend
             coVerify {
@@ -5373,10 +5444,10 @@ class MessagingViewModelTest {
             assertTrue("retryFailedMessage should complete without error", result.isSuccess)
             // Should restore failed status after retry fails
             coVerify {
-                conversationRepository.updateMessageStatus("msg-123", "pending") // First set to pending
+                deliveryStatusWriter.record("msg-123", "pending") // First set to pending
             }
             coVerify {
-                conversationRepository.updateMessageStatus("msg-123", "failed") // Then back to failed
+                deliveryStatusWriter.record("msg-123", "failed") // Then back to failed
             }
         }
 

@@ -1,8 +1,10 @@
 package network.zamolxis.app.service
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -85,22 +87,53 @@ class MessageCollector
         private val _messagesCollected = MutableStateFlow(0)
         val messagesCollected: StateFlow<Int> = _messagesCollected
 
+        /**
+         * Guards every change of [isStarted], [collectionJob] and [generation].
+         *
+         * These three have to move together. Without the lock, a stop running
+         * between the error restart's `isStarted = false` and its `startCollecting()`
+         * is simply undone: the restart starts a new generation and the collector
+         * goes on running after it was told to stop.
+         */
+        private val lifecycleLock = Any()
+
+        @Volatile
         private var isStarted = false
+
+        @Volatile
+        private var collectionJob: Job? = null
+
+        /**
+         * Counts generations of collectors, so a stop that finishes late cannot clear
+         * the caches of a generation started after it. InterfaceConfigManager stops the
+         * collector, restarts the service and starts collecting again, which is exactly
+         * that sequence.
+         */
+        @Volatile
+        private var generation = 0
 
         /**
          * Start collecting messages. Should be called once during app initialization.
          */
         fun startCollecting() {
-            if (isStarted) {
-                Log.w(TAG, "Message collection already started")
-                return
-            }
+            val parentJob =
+                synchronized(lifecycleLock) {
+                    if (isStarted) {
+                        Log.w(TAG, "Message collection already started")
+                        return
+                    }
 
-            isStarted = true
-            Log.i(TAG, "Starting message collection service")
+                    isStarted = true
+                    Log.i(TAG, "Starting message collection service")
+
+                    SupervisorJob(scope.coroutineContext[Job]).also {
+                        collectionJob = it
+                        generation += 1
+                    }
+                }
 
             // Collect messages from the Reticulum protocol
-            scope.launch {
+            scope.launch(parentJob) {
                 // Pre-seed processedMessageIds with recent received messages from the DB.
                 // This prevents duplicate notifications when messages are replayed via SharedFlow
                 // or re-broadcast by drainPendingMessages() after a service restart.
@@ -400,19 +433,42 @@ class MessageCollector
                             Log.e(TAG, "Failed to save message to database", e)
                         }
                     }
+                } catch (e: CancellationException) {
+                    Log.d(TAG, "Message collection loop cancelled")
+                    throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in message collection loop", e)
                     // Restart collection after error
-                    if (isStarted) {
+                    // Claim the restart under the lock, so a stop that arrives in the
+                    // same moment either wins outright or is seen here. Without it the
+                    // window between clearing isStarted and starting again is enough
+                    // for a stop to be undone by this very block.
+                    val mayRestart =
+                        synchronized(lifecycleLock) {
+                            if (isStarted && collectionJob === parentJob) {
+                                isStarted = false
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    if (mayRestart) {
                         Log.w(TAG, "Restarting message collection after error")
-                        isStarted = false
+                        // Retire this generation before the next one starts.
+                        // startCollecting() overwrites collectionJob, so without this
+                        // the announce collector launched alongside us keeps running
+                        // with no handle left to cancel it — one more orphan on every
+                        // error restart. Cancelled after the replacement is up, and
+                        // last in the block because it ends this coroutine too.
+                        val retiring = parentJob
                         startCollecting()
+                        retiring.cancel()
                     }
                 }
             }
 
             // Also observe announces to build peer name mapping, store public keys, and persist to database
-            scope.launch {
+            scope.launch(parentJob) {
                 try {
                     rnsCore.observeAnnounces().collect { announce ->
                         // Conversations are keyed by destination hash (LXMF destination)
@@ -555,6 +611,9 @@ class MessageCollector
                             Log.e(TAG, "Failed to persist announce to database", e)
                         }
                     }
+                } catch (e: CancellationException) {
+                    Log.d(TAG, "Announce collection loop cancelled")
+                    throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Error observing announces for names", e)
                 }
@@ -741,7 +800,35 @@ class MessageCollector
          * Stop collecting messages (for cleanup)
          */
         fun stopCollecting() {
-            isStarted = false
+            val stopped: Int
+            val stopping =
+                synchronized(lifecycleLock) {
+                    isStarted = false
+                    stopped = generation
+                    collectionJob.also { collectionJob = null }
+                }
+            if (stopping == null) {
+                clearCaches()
+                return
+            }
+            // Caches are cleared only once the collectors have actually finished.
+            // cancel() does not join, and a collector sitting between suspension
+            // points would otherwise store a row and post a notification after the
+            // de-duplication cache was already reset — producing exactly the
+            // duplicate notification processedMessageIds exists to prevent.
+            stopping.invokeOnCompletion {
+                // Only if nothing started in the meantime: otherwise this would wipe the
+                // de-duplication cache of a live collector and cause the duplicate
+                // notifications the cache exists to prevent.
+                if (generation == stopped) clearCaches()
+            }
+            stopping.cancel()
+        }
+
+        /**
+         * Drop the caches that must not outlive a collection generation.
+         */
+        private fun clearCaches() {
             // CRITICAL: Clear peer names cache to prevent stale data after identity switch
             // This ensures fresh data is fetched from database or announces when restarted
             peerNames.clear()

@@ -123,6 +123,8 @@ fun PyObject.dictBytes(key: String): ByteArray? =
  * a [Result]. A thrown [RnsException] is preserved verbatim; anything else
  * (including Chaquopy's `PyException`) is wrapped in [RnsError.Generic] with
  * the message + stack trace text so the failure survives the AIDL seam.
+ * [kotlinx.coroutines.CancellationException] is rethrown so coroutine cancellation
+ * is not folded into [Result.failure].
  *
  * Use this for every `suspend fun ...: Result<T>` on the sub-interfaces.
  */
@@ -132,6 +134,8 @@ internal suspend fun <T> pyResult(block: suspend () -> T): Result<T> =
             Result.success(block())
         } catch (e: RnsException) {
             Result.failure(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Throwable) {
             Result.failure(
                 RnsException(
@@ -154,6 +158,8 @@ internal suspend fun <T> pyCall(block: suspend () -> T): T =
         try {
             block()
         } catch (e: RnsException) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Throwable) {
             throw RnsException(

@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import network.zamolxis.app.data.db.entity.PeerActivityType
+import network.zamolxis.app.data.repository.DeliveryStatusWriter
 import network.zamolxis.app.rns.api.RnsBackend
 import network.zamolxis.app.rns.api.RnsCore
 import network.zamolxis.app.rns.api.RnsLxmf
@@ -37,6 +38,7 @@ class PeerActivityCollectorTest {
         val telemetryApi = mockk<RnsTelemetry>()
         val transportAdmin = mockk<RnsTransportAdmin>()
         val persistence = mockk<ServicePersistenceManager>()
+        val deliveryStatusWriter = mockk<DeliveryStatusWriter>()
         val messages = MutableSharedFlow<ReceivedMessage>(extraBufferCapacity = 4)
         val announces = MutableSharedFlow<AnnounceEvent>(extraBufferCapacity = 4)
         val statuses = MutableSharedFlow<DeliveryStatusUpdate>(extraBufferCapacity = 8)
@@ -58,6 +60,10 @@ class PeerActivityCollectorTest {
         coEvery { persistence.persistIncomingMessageActivity(any(), any(), any(), any()) } returns true
         coEvery { persistence.persistReactionActivity(any(), any(), any()) } returns true
         coEvery { persistence.persistDeliveryProof(any(), any()) } returns true
+        every { persistence.deliveryStatusWriter } returns deliveryStatusWriter
+        // Every status event now reaches the shared writer; only verified proofs
+        // additionally become peer activity.
+        coEvery { deliveryStatusWriter.record(any(), any()) } returns DeliveryStatusWriter.Outcome.APPLIED
         coEvery { persistence.persistTelemetryActivity(any(), any(), any(), any()) } returns true
         coEvery {
             persistence.persistAnnounce(
@@ -92,7 +98,7 @@ class PeerActivityCollectorTest {
         links.emit(LinkEvent.Closed(link, "closed"))
         runCurrent()
 
-        verifyInboundPersistence(persistence, source, announcePublicKey)
+        verifyInboundPersistence(persistence, deliveryStatusWriter, source, announcePublicKey)
 
         firstJob.cancel()
         runCurrent()
@@ -129,6 +135,7 @@ class PeerActivityCollectorTest {
 
     private fun verifyInboundPersistence(
         persistence: ServicePersistenceManager,
+        deliveryStatusWriter: DeliveryStatusWriter,
         source: ByteArray,
         announcePublicKey: ByteArray,
     ) {
@@ -162,6 +169,12 @@ class PeerActivityCollectorTest {
         coVerify(exactly = 1) { persistence.persistDeliveryProof("delivered", 500L) }
         coVerify(exactly = 0) { persistence.persistDeliveryProof("failed", any()) }
         coVerify(exactly = 0) { persistence.persistDeliveryProof("propagated", any()) }
+        // Peer activity is only recorded for a verified proof, but the stored status
+        // has to follow every event -- that is the whole point of the service-side
+        // writer: before it existed, a status arriving with no chat open was dropped.
+        coVerify(exactly = 1) { deliveryStatusWriter.record("delivered", "delivered") }
+        coVerify(exactly = 1) { deliveryStatusWriter.record("failed", "failed") }
+        coVerify(exactly = 1) { deliveryStatusWriter.record("propagated", "propagated") }
         coVerify(exactly = 1) {
             persistence.persistTelemetryActivity(
                 "direct",

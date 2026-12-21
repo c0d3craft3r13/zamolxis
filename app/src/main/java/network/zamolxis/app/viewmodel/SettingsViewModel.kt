@@ -695,9 +695,9 @@ class SettingsViewModel
                     previousState.wasUsingSharedInstance
                 }
 
-            // Preserve protocol versions — they're populated asynchronously by
-            // fetchProtocolVersions() and aren't part of the settings flow's shape,
-            // so they'd revert to null on every settings emission without this.
+            // Preserve protocol versions and fields updated outside the main
+            // settings combine — they aren't part of the combine's output shape,
+            // so they'd revert to defaults on every settings emission without this.
             _state.value =
                 newState.copy(
                     sharedInstanceOnline = initializedOnline,
@@ -706,6 +706,11 @@ class SettingsViewModel
                     lxmfVersion = previousState.lxmfVersion,
                     bleReticulumVersion = previousState.bleReticulumVersion,
                     lxstVersion = previousState.lxstVersion,
+                    preciseLocationPromptDismissed = previousState.preciseLocationPromptDismissed,
+                    imageCompressionPreset = previousState.imageCompressionPreset,
+                    postQuantumMode = previousState.postQuantumMode,
+                    postQuantumRotationMessage = previousState.postQuantumRotationMessage,
+                    detectedCompressionPreset = previousState.detectedCompressionPreset,
                 )
             Log.d(
                 TAG,

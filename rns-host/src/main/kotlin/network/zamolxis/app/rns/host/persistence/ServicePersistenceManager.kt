@@ -10,6 +10,7 @@ import network.zamolxis.app.data.db.entity.ConversationEntity
 import network.zamolxis.app.data.db.entity.MessageEntity
 import network.zamolxis.app.data.db.entity.PeerActivityType
 import network.zamolxis.app.data.db.entity.PeerIdentityEntity
+import network.zamolxis.app.data.repository.DeliveryStatusWriter
 import network.zamolxis.app.data.util.HashUtils
 import network.zamolxis.app.data.util.TextSanitizer
 import network.zamolxis.app.data.model.InterfaceType
@@ -80,6 +81,14 @@ class ServicePersistenceManager(
     private val localIdentityDao by lazy { database.localIdentityDao() }
     private val peerIdentityDao by lazy { database.peerIdentityDao() }
     private val peerActivityDao by lazy { database.peerActivityDao() }
+
+    /**
+     * The single writer for delivery statuses, shared with the UI process by
+     * living in the `data` module. Lazy for the same reason the daos are: opening
+     * the database loads the passphrase and may run the encryption migration, and
+     * the service builds its managers on the main thread.
+     */
+    val deliveryStatusWriter: DeliveryStatusWriter by lazy { DeliveryStatusWriter(messageDao) }
 
     /**
      * Check if a peer is explicitly blocked.

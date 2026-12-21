@@ -45,6 +45,7 @@ import network.zamolxis.app.audio.VoiceMessageFormat
 import network.zamolxis.app.audio.VoiceMessageRecorder
 import network.zamolxis.app.data.model.EnrichedContact
 import network.zamolxis.app.data.model.PqProtection
+import network.zamolxis.app.data.repository.DeliveryStatusWriter
 import network.zamolxis.app.data.repository.PqKeyRepository
 import network.zamolxis.app.repository.SettingsRepository
 import network.zamolxis.app.rns.api.RnsCore
@@ -133,6 +134,7 @@ class MessagingViewModel
         private val rnsTelephony: RnsTelephony,
         private val pqMessageSealer: PqMessageSealer,
         private val pqKeyRepository: PqKeyRepository,
+        private val deliveryStatusWriter: DeliveryStatusWriter,
         private val microphoneArbiter: MicrophoneAdmissionArbiter = MicrophoneAdmissionArbiter(),
     ) : ViewModel() {
         companion object {
@@ -954,39 +956,25 @@ class MessagingViewModel
                 }
 
                 if (message != null) {
-                    // Guard: 'delivered' is terminal — never regress to any other state.
-                    // LXMF may fire spurious failure/sent callbacks after delivery confirmation,
-                    // which can trigger propagation retries that overwrite 'delivered' with 'propagated'.
-                    if (message.status == "delivered" && update.status != "delivered") {
+                    // The status write goes through DeliveryStatusWriter, which the
+                    // :reticulum service uses for these very same events: both judge the
+                    // transition and then compare-and-set, so neither can reinstate a
+                    // status the other has already moved past. It also carries the
+                    // delivery-method change a propagation retry implies.
+                    // Anything but a stored status stops here: what follows records
+                    // peer activity and the send path, and both would be claiming a
+                    // state the database does not hold. CONTENDED belongs here too —
+                    // the other process won every attempt and nothing was written.
+                    val outcome = deliveryStatusWriter.record(update.messageHash, update.status)
+                    if (outcome != DeliveryStatusWriter.Outcome.APPLIED &&
+                        outcome != DeliveryStatusWriter.Outcome.UNCHANGED
+                    ) {
                         Log.w(
                             TAG,
-                            "Blocking status regression from 'delivered' to '${update.status}' " +
+                            "Status '${update.status}' not applied ($outcome) " +
                                 "for message ${update.messageHash.take(16)}...",
                         )
                         return
-                    }
-
-                    // Guard: Don't degrade from terminal success states to failed (Issue #257 fix)
-                    // This provides defense-in-depth in case Python layer misses the spurious callback
-                    if (update.status == "failed" && isTerminalSuccessStatus(message.status)) {
-                        Log.w(
-                            TAG,
-                            "Blocking status degradation from '${message.status}' to 'failed' " +
-                                "for message ${update.messageHash.take(16)}...",
-                        )
-                        return
-                    }
-
-                    // Update status
-                    conversationRepository.updateMessageStatus(update.messageHash, update.status)
-
-                    // When retrying via propagation, also update the delivery method
-                    if (update.status == "retrying_propagated") {
-                        conversationRepository.updateMessageDeliveryDetails(
-                            update.messageHash,
-                            deliveryMethod = "propagated",
-                            errorMessage = null,
-                        )
                     }
 
                     // Record peer activity when delivery proof is received
@@ -1104,8 +1092,6 @@ class MessagingViewModel
          * @param status The current message status
          * @return true if this is a terminal success status that shouldn't be degraded
          */
-        private fun isTerminalSuccessStatus(status: String): Boolean = status in setOf("sent", "propagated", "delivered")
-
         private suspend fun saveMessageToDatabase(
             peerHash: String,
             peerName: String,
@@ -2914,12 +2900,14 @@ class MessagingViewModel
                     if (refusedToSend(pqPlan, failedMessage.conversationHash)) {
                         // Left at "failed" rather than moved to "pending": nothing
                         // was sent, and showing it as in flight would be a lie.
-                        conversationRepository.updateMessageStatus(messageId, "failed")
+                        deliveryStatusWriter.record(messageId, "failed")
                         return@launch
                     }
 
-                    // Mark message as pending before sending
-                    conversationRepository.updateMessageStatus(messageId, "pending")
+                    // Mark message as pending before sending. Through the shared
+                    // writer, so a proof that landed between the user tapping retry
+                    // and this line is not overwritten by it.
+                    deliveryStatusWriter.record(messageId, "pending")
 
                     val wire = pqWireFor(pqPlan, asWire(payload))
 
@@ -2958,19 +2946,30 @@ class MessagingViewModel
                             )
                         }.onFailure { error ->
                             Log.e(TAG, "Retry failed: ${error.message}", error)
-                            // Mark as failed again with the error message
-                            conversationRepository.updateMessageStatus(messageId, "failed")
-                            conversationRepository.updateMessageDeliveryDetails(
-                                messageId,
-                                deliveryMethod = null,
-                                errorMessage = error.message,
-                            )
+                            // Mark as failed again with the error message.
+                            // The details follow only if the status itself moved:
+                            // the service may have recorded a delivery proof while
+                            // this send was failing, and an unconditional update
+                            // would hang an error on a delivered message and clear
+                            // the method it was delivered by.
+                            val outcome = deliveryStatusWriter.record(messageId, "failed")
+                            if (outcome == DeliveryStatusWriter.Outcome.APPLIED ||
+                                outcome == DeliveryStatusWriter.Outcome.UNCHANGED
+                            ) {
+                                conversationRepository.updateMessageDeliveryDetails(
+                                    messageId,
+                                    deliveryMethod = null,
+                                    errorMessage = error.message,
+                                )
+                            } else {
+                                Log.w(TAG, "Retry failure not recorded ($outcome) for $messageId")
+                            }
                         }
                 } catch (e: Exception) {
                     Log.e(TAG, "Error retrying message", e)
                     // Restore failed status
                     try {
-                        conversationRepository.updateMessageStatus(messageId, "failed")
+                        deliveryStatusWriter.record(messageId, "failed")
                     } catch (e2: Exception) {
                         Log.e(TAG, "Error restoring failed status", e2)
                     }

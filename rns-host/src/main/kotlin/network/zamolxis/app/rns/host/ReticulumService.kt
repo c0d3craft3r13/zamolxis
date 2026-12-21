@@ -296,6 +296,15 @@ class ReticulumService : Service() {
                 },
             )
 
+        // Watch connectivity from here on. The callback reacquires the wake and
+        // multicast locks Android drops across a network change and re-announces
+        // over the new interface; onNetworkChanged() early-returns until the
+        // binder reports Reticulum initialized, which is why this starts after
+        // the binder exists rather than earlier in onCreate. Until this call was
+        // added nothing ever started the manager -- only stop() was wired, so a
+        // Wi-Fi switch silently left the stack on dead locks and never announced.
+        managers.networkChangeManager.start()
+
         // A.10 follow-up: self-init from snapshot if UI isn't around to drive
         // initialize() (OOM restart, force-stop recovery). No-op on first run
         // (no snapshot yet). Idempotent if UI races us — `runtime.start()`
