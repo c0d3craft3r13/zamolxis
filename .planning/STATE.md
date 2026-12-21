@@ -10,15 +10,60 @@ encryption at rest, and repairing quality gates that had stopped checking anythi
 
 ## Current Position
 
-Branch: `zamolxis/rebrand-and-post-quantum` (v2.2.1-beta + 31 commits)
-Last activity: 2026-08-23
+Branch: `main` @ `a239a265f`
+Last activity: 2026-12-21
 
-The phase numbering below belongs to the v0.7.4-beta milestone and has not advanced
-since January. Work did not stop — it moved off that plan onto this branch without the
-plan being updated, which is why this file said "Phase 5 of 6, Memory Optimization" for
-seven months. Phase 6 (Native Stability Verification) was never started, and the
-COLUMBA-E memory growth it was meant to close is still open.
+**Where work stopped (2026-12-22).** Release preparation. Delivery status goes
+through one shared writer across both processes; the database encryption migration
+and the app lock were hardened. Committed (`a239a265f` and the release-prep commit
+that follows it), **not pushed, not tagged**.
 
+**Closed in this pass:**
+
+- Migration could destroy the history when both processes ran it. Key retrieval and
+  conversion now share one file lock (`DatabaseKeyStore.withPassphrase`).
+- `restoreInterruptedMigration` returned a boolean where false meant both "nothing to
+  do" and "the only copy could not be restored". It returns `Restore` now, and the
+  second case refuses to open rather than letting Room build an empty database.
+- The export was never checked before the original was deleted: now
+  `integrity_check`, schema version and user-table count, all while the copy is still
+  attached. Journals are checkpointed and their removal is checked.
+- The passphrase is checked to be 32 bytes when read.
+- The app lock now sits in a window of its own: Compose dialogs render above the
+  activity's content, so the identity-key dialog used to be readable over the lock.
+- Content under the lock is hidden from accessibility, and back sends the task to the
+  background instead of reaching the navigation host.
+- With a PIN configured, notifications carry neither sender nor preview, and a
+  caller's name is replaced before it reaches the notification.
+- Changing or removing a PIN, and disabling the lock, ask for the current PIN. A
+  duress PIN entered there behaves as a wrong one.
+- The announce collector restarts after an error, like the message collector.
+
+**Still open, verified, nothing started:**
+
+- *A delivery event can arrive before its row exists.* The send path stores the row
+  after sending, so the service may see an event for a message not yet in the
+  database; the UI covers part of it with 350 ms of retries. A real fix needs a
+  pending-events table.
+- *Incoming-call notification has no caller.* `CallNotificationHelper.`
+  `showIncomingCallNotification` is called from nowhere in production code, so
+  `IncomingCallActivity` — the path meant to ring over a dark screen — never starts.
+  Calls surface only as a route inside `MainActivity`.
+- *Export of identity keys and of the whole database* asks for no device credential
+  (upstream `c68b7f0f1`). Antigravity rates it P0; the analysis is in
+  `team/cursor/TASK-209-answer.md`, outside the repo.
+- *Hardware backing is claimed, not checked.* `IdentityKeyEncryptor` promises
+  TEE/StrongBox in a comment while nothing calls `isInsideSecureHardware` or
+  `setIsStrongBoxBacked`.
+- *Argon2id parameters from a migration container are unbounded* — a crafted file can
+  ask for arbitrary memory.
+- *Cross-process flags* (`is_applying_config`, `is_user_shutdown`) still ride on
+  `SharedPreferences(MODE_PRIVATE)`, which is not shared between processes.
+
+**Not verified on a device.** Nothing in this pass was run on hardware: adb would not
+start here. The lock in its own window, TalkBack under the lock, notification
+redaction with a PIN set, and an upgrade from a plaintext database all need a real
+phone before this ships.
 ## Milestone Summary
 
 **v0.7.4-beta Bug Fixes — stalled, last touched 2026-01-29**

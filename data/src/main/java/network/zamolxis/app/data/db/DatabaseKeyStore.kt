@@ -63,6 +63,27 @@ class DatabaseKeyStore(
             readExisting() ?: generateAndStore()
         }
 
+    /**
+     * Hand the passphrase to [block] without releasing the lock.
+     *
+     * Preparing a database to be opened — converting one left plaintext by an
+     * install that predates encryption — has to be serialised the same way the
+     * passphrase is, and against the same other process. Taking the key and then
+     * migrating are two steps; between them the other process sees a plaintext
+     * file and starts a conversion of its own, into side files of the same names.
+     * Both then move their own result into place, and one of them deletes a
+     * database the other is still exporting from.
+     *
+     * Taking the lock twice is not an option: [loadOrCreate] locks the same file,
+     * and a second [java.nio.channels.FileLock] on it from this JVM raises
+     * `OverlappingFileLockException` rather than waiting. So the work comes in
+     * here instead.
+     */
+    fun <T> withPassphrase(block: (ByteArray) -> T): T =
+        withFileLock {
+            block(readExisting() ?: generateAndStore())
+        }
+
     /** Forget the passphrase. The database it opened becomes unreadable. */
     fun delete() {
         withFileLock {
@@ -74,7 +95,16 @@ class DatabaseKeyStore(
         if (!keyFile.exists()) return null
         val wrapped = keyFile.readBytes()
         if (wrapped.isEmpty()) return null
-        return encryptor.decryptBlobWithDeviceKey(wrapped)
+        val passphrase = encryptor.decryptBlobWithDeviceKey(wrapped)
+        // A short or empty passphrase unwraps without error and then opens nothing:
+        // SQLCipher would derive a key from whatever it was given and fail on the
+        // first read, far from here. Length is the one property this class can
+        // still check, and a stored key of the wrong length means the file is not
+        // what this class wrote.
+        check(passphrase.size == PASSPHRASE_LENGTH) {
+            "The stored database passphrase is ${passphrase.size} bytes, expected $PASSPHRASE_LENGTH"
+        }
+        return passphrase
     }
 
     private fun generateAndStore(): ByteArray {

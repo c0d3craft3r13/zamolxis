@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import androidx.core.app.NotificationCompat
 import network.zamolxis.app.repository.SettingsRepository
+import network.zamolxis.app.security.AppLockRepository
 import network.zamolxis.app.service.ActiveConversationManager
 import io.mockk.coEvery
 import io.mockk.every
@@ -13,7 +15,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,6 +39,7 @@ class NotificationHelperTest {
     private lateinit var context: Context
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var activeConversationManager: ActiveConversationManager
+    private lateinit var appLockRepository: AppLockRepository
     private lateinit var notificationManager: NotificationManager
     private lateinit var notificationHelper: NotificationHelper
 
@@ -58,9 +63,11 @@ class NotificationHelperTest {
         // All repository methods are explicitly stubbed below (no relaxed mocks needed)
         settingsRepository = mockk()
         activeConversationManager = mockk()
+        appLockRepository = mockk()
 
-        // Mock active conversation
+        // Mock active conversation and app lock state
         every { activeConversationManager.activeConversation } returns activeConversationFlow
+        every { appLockRepository.isConfigured } returns false
 
         // Default settings: all notifications enabled
         coEvery { settingsRepository.notificationsEnabledFlow } returns flowOf(true)
@@ -70,7 +77,8 @@ class NotificationHelperTest {
         coEvery { settingsRepository.notificationBleConnectedFlow } returns flowOf(true)
         coEvery { settingsRepository.notificationBleDisconnectedFlow } returns flowOf(true)
 
-        notificationHelper = NotificationHelper(context, settingsRepository, activeConversationManager)
+        notificationHelper =
+            NotificationHelper(context, settingsRepository, activeConversationManager, appLockRepository)
     }
 
     // ========== Master Toggle Tests ==========
@@ -82,7 +90,8 @@ class NotificationHelperTest {
             coEvery { settingsRepository.notificationsEnabledFlow } returns flowOf(false)
 
             // Recreate helper with new settings
-            notificationHelper = NotificationHelper(context, settingsRepository, activeConversationManager)
+            notificationHelper =
+                NotificationHelper(context, settingsRepository, activeConversationManager, appLockRepository)
 
             // When
             notificationHelper.notifyMessageReceived(
@@ -125,7 +134,8 @@ class NotificationHelperTest {
             // Given: General message notifications OFF
             coEvery { settingsRepository.notificationReceivedMessageFlow } returns flowOf(false)
             coEvery { settingsRepository.notificationReceivedMessageFavoriteFlow } returns flowOf(false)
-            notificationHelper = NotificationHelper(context, settingsRepository, activeConversationManager)
+            notificationHelper =
+                NotificationHelper(context, settingsRepository, activeConversationManager, appLockRepository)
 
             // When: Non-favorite peer sends message
             notificationHelper.notifyMessageReceived(
@@ -147,7 +157,8 @@ class NotificationHelperTest {
             // Given: General OFF but favorite ON
             coEvery { settingsRepository.notificationReceivedMessageFlow } returns flowOf(false)
             coEvery { settingsRepository.notificationReceivedMessageFavoriteFlow } returns flowOf(true)
-            notificationHelper = NotificationHelper(context, settingsRepository, activeConversationManager)
+            notificationHelper =
+                NotificationHelper(context, settingsRepository, activeConversationManager, appLockRepository)
 
             // When: Favorite peer sends message
             notificationHelper.notifyMessageReceived(
@@ -169,7 +180,8 @@ class NotificationHelperTest {
             // Given: General ON, favorite OFF
             coEvery { settingsRepository.notificationReceivedMessageFlow } returns flowOf(true)
             coEvery { settingsRepository.notificationReceivedMessageFavoriteFlow } returns flowOf(false)
-            notificationHelper = NotificationHelper(context, settingsRepository, activeConversationManager)
+            notificationHelper =
+                NotificationHelper(context, settingsRepository, activeConversationManager, appLockRepository)
 
             // When: Favorite peer sends message
             notificationHelper.notifyMessageReceived(
@@ -280,7 +292,8 @@ class NotificationHelperTest {
             app.denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
 
             // Recreate helper after permission change
-            notificationHelper = NotificationHelper(context, settingsRepository, activeConversationManager)
+            notificationHelper =
+                NotificationHelper(context, settingsRepository, activeConversationManager, appLockRepository)
 
             // When
             notificationHelper.notifyMessageReceived(
@@ -532,5 +545,81 @@ class NotificationHelperTest {
 
             // Then
             assertTrue("All notifications should be cancelled", shadowNotificationManager.allNotifications.isEmpty())
+        }
+
+    // ========== App Lock Privacy Tests ==========
+
+    @Test
+    fun `notifyMessageReceived hides sender and preview when app lock is configured`() =
+        runBlocking {
+            every { appLockRepository.isConfigured } returns true
+
+            notificationHelper.notifyMessageReceived(
+                destinationHash = "abc123def456",
+                peerName = "Alice Secret",
+                messagePreview = "Meet at midnight",
+                isFavorite = false,
+            )
+
+            val notification = shadowOf(notificationManager).allNotifications.single()
+            val shadowNotification = shadowOf(notification)
+            assertEquals("New message", shadowNotification.contentTitle)
+            assertEquals("Content hidden", shadowNotification.contentText)
+            assertFalse(shadowNotification.contentTitle?.toString()?.contains("Alice") == true)
+            assertFalse(shadowNotification.contentText?.toString()?.contains("midnight") == true)
+            assertEquals(NotificationCompat.VISIBILITY_PRIVATE, notification.visibility)
+        }
+
+    @Test
+    fun `notifyMessageReceived hides unreadable placeholder when app lock is configured`() =
+        runBlocking {
+            every { appLockRepository.isConfigured } returns true
+
+            notificationHelper.notifyMessageReceived(
+                destinationHash = "abc123def456",
+                peerName = "Alice Secret",
+                messagePreview = "",
+                isFavorite = false,
+                isUnreadable = true,
+            )
+
+            val notification = shadowOf(notificationManager).allNotifications.single()
+            val shadowNotification = shadowOf(notification)
+            assertEquals("New message", shadowNotification.contentTitle)
+            assertEquals("Content hidden", shadowNotification.contentText)
+            assertEquals(NotificationCompat.VISIBILITY_PRIVATE, notification.visibility)
+        }
+
+    @Test
+    fun `notifyMessageReceived preserves conversation tag and tap intent when app lock is configured`() =
+        runBlocking {
+            every { appLockRepository.isConfigured } returns true
+
+            val hashA = "conversation_a_hash"
+            val hashB = "conversation_b_hash"
+            notificationHelper.notifyMessageReceived(
+                destinationHash = hashA,
+                peerName = "Alice",
+                messagePreview = "Secret A",
+                isFavorite = false,
+            )
+            notificationHelper.notifyMessageReceived(
+                destinationHash = hashB,
+                peerName = "Bob",
+                messagePreview = "Secret B",
+                isFavorite = false,
+            )
+
+            val notifA = checkNotNull(messageNotification(hashA)) { "Notification A should keep its conversation tag" }
+            assertNotNull("Notification B should keep its conversation tag", messageNotification(hashB))
+
+            val savedIntent = shadowOf(notifA.notification.contentIntent).savedIntent
+            assertEquals(NotificationHelper.ACTION_OPEN_CONVERSATION, savedIntent.action)
+            assertEquals(hashA, savedIntent.getStringExtra(NotificationHelper.EXTRA_DESTINATION_HASH))
+            assertEquals("Alice", savedIntent.getStringExtra(NotificationHelper.EXTRA_PEER_NAME))
+
+            notificationHelper.cancelNotificationForConversation(hashA)
+            assertTrue("Only conversation A should be cancelled", messageNotification(hashA) == null)
+            assertNotNull("Conversation B should remain", messageNotification(hashB))
         }
 }

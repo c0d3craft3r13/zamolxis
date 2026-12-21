@@ -113,6 +113,39 @@ class MessageCollector
         private var generation = 0
 
         /**
+         * Replace the current generation of collectors after one of them failed.
+         *
+         * The restart is claimed under [lifecycleLock], so a stop arriving in the
+         * same moment either wins outright or is seen here — otherwise the window
+         * between clearing [isStarted] and starting again is enough for a stop to
+         * be undone by the very block meant to recover from the error.
+         *
+         * The old generation is retired only once its replacement is up, and last,
+         * because cancelling it ends the coroutine that called this. Without the
+         * retirement the sibling collector of that generation would keep running
+         * with no handle left to cancel it.
+         */
+        private fun restartAfterError(
+            parentJob: Job,
+            what: String,
+        ) {
+            val mayRestart =
+                synchronized(lifecycleLock) {
+                    if (isStarted && collectionJob === parentJob) {
+                        isStarted = false
+                        true
+                    } else {
+                        false
+                    }
+                }
+            if (!mayRestart) return
+
+            Log.w(TAG, "Restarting collection after an error in $what")
+            startCollecting()
+            parentJob.cancel()
+        }
+
+        /**
          * Start collecting messages. Should be called once during app initialization.
          */
         fun startCollecting() {
@@ -438,32 +471,7 @@ class MessageCollector
                     throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in message collection loop", e)
-                    // Restart collection after error
-                    // Claim the restart under the lock, so a stop that arrives in the
-                    // same moment either wins outright or is seen here. Without it the
-                    // window between clearing isStarted and starting again is enough
-                    // for a stop to be undone by this very block.
-                    val mayRestart =
-                        synchronized(lifecycleLock) {
-                            if (isStarted && collectionJob === parentJob) {
-                                isStarted = false
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    if (mayRestart) {
-                        Log.w(TAG, "Restarting message collection after error")
-                        // Retire this generation before the next one starts.
-                        // startCollecting() overwrites collectionJob, so without this
-                        // the announce collector launched alongside us keeps running
-                        // with no handle left to cancel it — one more orphan on every
-                        // error restart. Cancelled after the replacement is up, and
-                        // last in the block because it ends this coroutine too.
-                        val retiring = parentJob
-                        startCollecting()
-                        retiring.cancel()
-                    }
+                    restartAfterError(parentJob, "the message loop")
                 }
             }
 
@@ -616,6 +624,12 @@ class MessageCollector
                     throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Error observing announces for names", e)
+                    // Restarted like the message loop. Logging and stopping here left
+                    // the app collecting messages while no announce was processed
+                    // again until the process restarted: peer names stopped updating
+                    // and public keys stopped being stored, with nothing on screen to
+                    // say so.
+                    restartAfterError(parentJob, "the announce loop")
                 }
             }
         }

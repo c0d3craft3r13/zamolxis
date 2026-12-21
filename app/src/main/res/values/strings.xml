@@ -1092,6 +1092,9 @@ Reticulum and LXMF (Python backend) © Mark Qvist and contributors, under the Mo
 Bouncy Castle © The Legion of the Bouncy Castle Inc., under the MIT licence — provides ML-KEM-768, X25519, HKDF and AES-GCM for the post-quantum layer.</string>
     <string name="licenses_full_text_title">Mozilla Public License 2.0</string>
     <string name="app_lock_title">Enter PIN</string>
+    <string name="app_lock_confirm_current">Enter your current PIN</string>
+    <string name="app_lock_digits_entered">Digits entered: %1$d</string>
+    <string name="app_lock_failed_attempts">Failed attempts: %1$d</string>
     <string name="app_lock_subtitle">Zamolxis is locked</string>
     <string name="app_lock_incorrect">Incorrect PIN</string>
     <string name="app_lock_backspace">Delete last digit</string>
@@ -2197,6 +2200,9 @@ Bouncy Castle © The Legion of the Bouncy Castle Inc., under the MIT licence —
     <string name="notif_call_incoming_title">Incoming Voice Call</string>
     <string name="notif_call_title">Voice Call</string>
     <string name="notif_call_content">%1$s - %2$s</string>
+    <string name="notif_locked_message_title">New message</string>
+    <string name="notif_locked_message_text">Content hidden</string>
+    <string name="notif_locked_call_caller">Hidden caller</string>
     <string name="onboarding_skip">Skip</string>
     <string name="flasher_required">(Required)</string>
     <string name="sort_quality">Quality</string>

@@ -19,6 +19,7 @@ import network.zamolxis.app.MainActivity
 import network.zamolxis.app.R
 import network.zamolxis.app.data.model.InterfaceType
 import network.zamolxis.app.repository.SettingsRepository
+import network.zamolxis.app.security.AppLockRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
@@ -35,6 +36,7 @@ class NotificationHelper
         @ApplicationContext private val context: Context,
         private val settingsRepository: SettingsRepository,
         private val activeConversationManager: network.zamolxis.app.service.ActiveConversationManager,
+        private val appLockRepository: AppLockRepository,
     ) {
         companion object {
             // Notification channel IDs
@@ -91,6 +93,9 @@ class NotificationHelper
                     ).apply {
                         description = "Notifications for received messages"
                         enableVibration(true)
+                        if (appLockRepository.isConfigured) {
+                            lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+                        }
                     }
 
                 val announcesChannel =
@@ -209,11 +214,18 @@ class NotificationHelper
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
 
-            val previewText =
-                if (isUnreadable) {
-                    context.getString(R.string.pq_message_unreadable)
+            val lockConfigured = appLockRepository.isConfigured
+            val notificationTitle =
+                if (lockConfigured) {
+                    context.getString(R.string.notif_locked_message_title)
                 } else {
-                    messagePreview
+                    peerName
+                }
+            val notificationText =
+                when {
+                    lockConfigured -> context.getString(R.string.notif_locked_message_text)
+                    isUnreadable -> context.getString(R.string.pq_message_unreadable)
+                    else -> messagePreview
                 }
 
             // Create notification
@@ -221,13 +233,17 @@ class NotificationHelper
                 NotificationCompat
                     .Builder(context, CHANNEL_ID_MESSAGES)
                     .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle(peerName)
-                    .setContentText(previewText)
+                    .setContentTitle(notificationTitle)
+                    .setContentText(notificationText)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                     .setAutoCancel(true)
                     .setContentIntent(openPendingIntent)
-                    .build()
+                    .apply {
+                        if (lockConfigured) {
+                            setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                        }
+                    }.build()
 
             try {
                 notificationManager.notify(

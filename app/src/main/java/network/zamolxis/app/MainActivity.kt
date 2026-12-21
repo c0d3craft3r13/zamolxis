@@ -22,10 +22,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Chat
@@ -44,11 +44,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,6 +58,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -72,6 +77,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.EntryPointAccessors
+import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -82,12 +88,12 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import network.zamolxis.app.data.database.entity.InterfaceEntity
 import network.zamolxis.app.di.RnsTelephonyEntryPoint
-import network.zamolxis.app.navigation.activeCallRoute
-import network.zamolxis.app.navigation.callDetailsDestination
-import network.zamolxis.app.navigation.callDetailsRoute
 import network.zamolxis.app.navigation.AppDestination
 import network.zamolxis.app.navigation.ConversationNavigation
+import network.zamolxis.app.navigation.activeCallRoute
 import network.zamolxis.app.navigation.appComposable
+import network.zamolxis.app.navigation.callDetailsDestination
+import network.zamolxis.app.navigation.callDetailsRoute
 import network.zamolxis.app.navigation.completeCurrentFlow
 import network.zamolxis.app.navigation.navigateToAnsweredCall
 import network.zamolxis.app.navigation.navigateToEntity
@@ -95,9 +101,12 @@ import network.zamolxis.app.navigation.navigateToIncomingCall
 import network.zamolxis.app.notifications.CallNotificationHelper
 import network.zamolxis.app.repository.InterfaceRepository
 import network.zamolxis.app.repository.SettingsRepository
-import network.zamolxis.app.rns.host.ble.util.BlePermissionManager
 import network.zamolxis.app.rns.api.RnsTransportAdmin
+import network.zamolxis.app.rns.api.model.CallState
 import network.zamolxis.app.rns.host.ReticulumService
+import network.zamolxis.app.rns.host.ble.util.BlePermissionManager
+import network.zamolxis.app.security.AppLockRepository
+import network.zamolxis.app.security.ScreenSecurity
 import network.zamolxis.app.service.group.GroupChatManager
 import network.zamolxis.app.ui.components.BlePermissionBottomSheet
 import network.zamolxis.app.ui.components.LocalCapabilities
@@ -107,6 +116,8 @@ import network.zamolxis.app.ui.components.VpnLocalNetworkBanner
 import network.zamolxis.app.ui.screens.AnnounceDetailScreen
 import network.zamolxis.app.ui.screens.AnnounceStreamScreen
 import network.zamolxis.app.ui.screens.ApkSharingScreen
+import network.zamolxis.app.ui.screens.AppLockContent
+import network.zamolxis.app.ui.screens.AppLockScreen
 import network.zamolxis.app.ui.screens.BleConnectionStatusScreen
 import network.zamolxis.app.ui.screens.BlockedUsersScreen
 import network.zamolxis.app.ui.screens.ChatsScreen
@@ -136,9 +147,6 @@ import network.zamolxis.app.ui.screens.flasher.PyxisUpdaterScreen
 import network.zamolxis.app.ui.screens.flasher.RNodeFlasherScreen
 import network.zamolxis.app.ui.screens.offlinemaps.OfflineMapDownloadScreen
 import network.zamolxis.app.ui.screens.offlinemaps.OfflineMapsScreen
-import network.zamolxis.app.security.AppLockRepository
-import network.zamolxis.app.security.ScreenSecurity
-import network.zamolxis.app.ui.screens.AppLockScreen
 import network.zamolxis.app.ui.screens.onboarding.OnboardingPagerScreen
 import network.zamolxis.app.ui.screens.tcpclient.TcpClientWizardScreen
 import network.zamolxis.app.ui.theme.ZamolxisTheme
@@ -153,8 +161,6 @@ import network.zamolxis.app.viewmodel.OnboardingViewModel
 import network.zamolxis.app.viewmodel.SettingsViewModel
 import network.zamolxis.app.viewmodel.SharedImageViewModel
 import network.zamolxis.app.viewmodel.SharedTextViewModel
-import network.zamolxis.app.rns.api.model.CallState
-import javax.inject.Inject
 
 /**
  * Main activity for the Zamolxis LXMF Messenger application.
@@ -765,16 +771,56 @@ private fun AppLockGate(
     // identity they already have. Locking the screen must not cost the app its
     // state.
     Box(modifier = Modifier.fillMaxSize()) {
-        content()
-
         val lock = appLockState
+        AppLockContent(
+            locked = lock is AppLockState.Locked,
+            content = content,
+        )
+
         if (lock is AppLockState.Locked) {
-            AppLockScreen(
-                failedAttempts = lock.failedAttempts,
-                busy = lock.busy,
-                onSubmit = { pin -> appLockViewModel.submitPin(activity, pin) },
-                lockoutRemainingMs = lock.lockoutRemainingMs,
-            )
+            // In a window of its own, not merely on top of the content.
+            //
+            // Every AlertDialog and ModalBottomSheet the content opens lives in a
+            // separate window above the activity's, so a lock drawn inside the
+            // activity's content view sits *under* them: come back to a locked app
+            // with the identity-key dialog open and the key is on screen, readable
+            // and copyable, over the lock. A dialog added last is the topmost
+            // window, which is what this is.
+            //
+            // Not dismissible by any route — there is no "cancel" for a lock. Back
+            // is handled inside, and sends the task to the background.
+            Dialog(
+                onDismissRequest = {},
+                properties =
+                    DialogProperties(
+                        usePlatformDefaultWidth = false,
+                        dismissOnBackPress = false,
+                        dismissOnClickOutside = false,
+                    ),
+            ) {
+                // The flag is per window, so the activity's does not cover this one:
+                // without it the lock screen itself would be the one frame Recents
+                // and a screen recorder could keep. Reads the user's own setting.
+                val dialogView = LocalView.current
+                SideEffect {
+                    val window = (dialogView.parent as? DialogWindowProvider)?.window
+                    if (window == null) {
+                        // Never seen in practice, and not something to pass over in
+                        // silence: without the window there is no flag, and the lock
+                        // screen becomes the one frame a recorder or Recents can keep.
+                        Log.e("Zamolxis/AppLock", "No dialog window: screen capture is not blocked on the lock")
+                    } else {
+                        ScreenSecurity.apply(activity, window)
+                    }
+                }
+                AppLockScreen(
+                    failedAttempts = lock.failedAttempts,
+                    busy = lock.busy,
+                    onSubmit = { pin -> appLockViewModel.submitPin(activity, pin) },
+                    onBack = { activity.moveTaskToBack(true) },
+                    lockoutRemainingMs = lock.lockoutRemainingMs,
+                )
+            }
         }
     }
 }

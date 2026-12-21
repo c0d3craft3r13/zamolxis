@@ -1,7 +1,10 @@
 package network.zamolxis.app.data.db
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -77,7 +80,10 @@ class PlaintextDatabaseMigrationTest {
         val contents = magic + "the only copy".toByteArray()
         backup.writeBytes(contents)
 
-        assertTrue(PlaintextDatabaseMigration.restoreInterruptedMigration(database))
+        assertEquals(
+            PlaintextDatabaseMigration.Restore.RESTORED,
+            PlaintextDatabaseMigration.restoreInterruptedMigration(database),
+        )
 
         assertTrue("The database must be back at its own path", database.exists())
         assertArrayEquals(contents, database.readBytes())
@@ -91,8 +97,9 @@ class PlaintextDatabaseMigrationTest {
         backup.writeBytes(magic + "superseded".toByteArray())
         val encrypted = database.readBytes()
 
-        assertFalse(
+        assertEquals(
             "Nothing was restored: the migration had finished",
+            PlaintextDatabaseMigration.Restore.STALE_BACKUP_REMOVED,
             PlaintextDatabaseMigration.restoreInterruptedMigration(database),
         )
 
@@ -102,7 +109,44 @@ class PlaintextDatabaseMigrationTest {
 
     @Test
     fun `nothing happens when there is no backup`() {
-        assertFalse(PlaintextDatabaseMigration.restoreInterruptedMigration(dbFile()))
+        assertEquals(
+            PlaintextDatabaseMigration.Restore.NOTHING_TO_DO,
+            PlaintextDatabaseMigration.restoreInterruptedMigration(dbFile()),
+        )
+    }
+
+    @Test
+    fun `the outcome tells a restored database apart from one that needed nothing`() {
+        // These two used to be the same answer, and the caller read "could not put
+        // the only copy back" as "nothing to do" — then let Room create an empty
+        // database over a history the next open would delete as a leftover.
+        val restored = PlaintextDatabaseMigration.Restore.RESTORED
+        val untouched = PlaintextDatabaseMigration.Restore.NOTHING_TO_DO
+        assertNotEquals(restored, untouched)
+        assertNotEquals(restored, PlaintextDatabaseMigration.Restore.FAILED)
+        assertNotEquals(untouched, PlaintextDatabaseMigration.Restore.FAILED)
+    }
+
+    @Test
+    fun `a migration refuses to start when a leftover export cannot be cleared`() {
+        // The export lands in a file of a fixed name. A directory of that name is
+        // not something this code may delete or write through, and carrying on
+        // would export into someone else's file.
+        val database = writePlaintextDatabase()
+        val blocking = File(database.path + ".encrypting")
+        assertTrue(blocking.mkdirs())
+        File(blocking, "occupied").writeText("not an export")
+
+        val failure =
+            assertThrows(IllegalStateException::class.java) {
+                PlaintextDatabaseMigration.migrateIfNeeded(database, ByteArray(32))
+            }
+
+        assertTrue(
+            "The message should name the leftover: \"${failure.message}\"",
+            failure.message?.contains(".encrypting") == true,
+        )
+        assertTrue("The original must still be there", database.exists())
     }
 
     @Test

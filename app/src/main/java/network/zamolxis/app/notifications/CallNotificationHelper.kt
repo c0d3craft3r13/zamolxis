@@ -16,6 +16,7 @@ import androidx.core.app.NotificationManagerCompat
 import network.zamolxis.app.IncomingCallActivity
 import network.zamolxis.app.MainActivity
 import network.zamolxis.app.R
+import network.zamolxis.app.security.AppLockRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
 import javax.inject.Inject
@@ -33,7 +34,10 @@ class CallNotificationHelper
     @Inject
     constructor(
         @ApplicationContext private val context: Context,
+        private val appLockRepository: AppLockRepository,
     ) {
+        constructor(context: Context) : this(context, AppLockRepository(context))
+
         companion object {
             // Notification channel IDs
             private const val CHANNEL_ID_INCOMING_CALL = "incoming_calls"
@@ -123,9 +127,18 @@ class CallNotificationHelper
 
         /**
          * Create notification channels for call notifications.
+         *
+         * The lock-screen visibility set here is best-effort only. Android stores a
+         * channel's settings when it is first created and ignores them on every later
+         * call with the same id, so an install where no PIN existed at first keeps a
+         * public channel even after one is set. What keeps a caller's name off the
+         * lock screen is that it is replaced before it reaches the notification; see
+         * [visiblePeerLabel]. The channel value only helps installs that had a PIN
+         * from the start.
          */
         private fun createNotificationChannels() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val lockConfigured = appLockRepository.isConfigured
                 // Incoming call channel - high importance for full-screen intent
                 val incomingChannel =
                     NotificationChannel(
@@ -137,7 +150,12 @@ class CallNotificationHelper
                         enableVibration(true)
                         vibrationPattern = longArrayOf(0, 500, 200, 500)
                         setSound(null, null) // We'll handle ringtone separately
-                        lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                        lockscreenVisibility =
+                            if (lockConfigured) {
+                                NotificationCompat.VISIBILITY_PRIVATE
+                            } else {
+                                NotificationCompat.VISIBILITY_PUBLIC
+                            }
                         setBypassDnd(true)
                     }
 
@@ -151,11 +169,25 @@ class CallNotificationHelper
                         description = "Notifications for active voice calls"
                         enableVibration(false)
                         setSound(null, null)
+                        if (lockConfigured) {
+                            lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+                        }
                     }
 
                 val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 manager.createNotificationChannel(incomingChannel)
                 manager.createNotificationChannel(ongoingChannel)
+            }
+        }
+
+        /** Android 14+ may withhold the permission; the call then only arrives as a heads-up. */
+        private fun warnIfFullScreenIntentUnavailable() {
+            if (!canUseFullScreenIntent()) {
+                Log.w(
+                    "CallNotificationHelper",
+                    "USE_FULL_SCREEN_INTENT permission not granted - " +
+                        "incoming call will only show as heads-up notification, not full screen",
+                )
             }
         }
 
@@ -169,16 +201,16 @@ class CallNotificationHelper
             identityHash: String,
             callerName: String?,
         ) {
-            val displayName = callerName ?: formatIdentityHash(identityHash)
+            val lockConfigured = appLockRepository.isConfigured
+            val displayName = visiblePeerLabel(callerName, identityHash, lockConfigured)
+            val visibility =
+                if (lockConfigured) {
+                    NotificationCompat.VISIBILITY_PRIVATE
+                } else {
+                    NotificationCompat.VISIBILITY_PUBLIC
+                }
 
-            // Warn if full-screen intent permission is not granted (Android 14+)
-            if (!canUseFullScreenIntent()) {
-                Log.w(
-                    "CallNotificationHelper",
-                    "USE_FULL_SCREEN_INTENT permission not granted - " +
-                        "incoming call will only show as heads-up notification, not full screen",
-                )
-            }
+            warnIfFullScreenIntentUnavailable()
 
             // Full-screen intent to open incoming call screen
             // Uses IncomingCallActivity (lightweight) instead of MainActivity (heavy)
@@ -237,7 +269,7 @@ class CallNotificationHelper
                     .setContentText(displayName)
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setCategory(NotificationCompat.CATEGORY_CALL)
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setVisibility(visibility)
                     .setOngoing(true)
                     .setAutoCancel(false)
                     .setContentIntent(fullScreenPendingIntent)
@@ -273,7 +305,8 @@ class CallNotificationHelper
             peerName: String?,
             duration: Long,
         ) {
-            val displayName = peerName ?: formatIdentityHash(identityHash)
+            val lockConfigured = appLockRepository.isConfigured
+            val displayName = visiblePeerLabel(peerName, identityHash, lockConfigured)
             val durationText = formatDuration(duration)
 
             // Open call screen on tap
@@ -313,7 +346,11 @@ class CallNotificationHelper
                     .setContentText(context.getString(R.string.notif_call_content, displayName, durationText))
                     .setPriority(NotificationCompat.PRIORITY_LOW)
                     .setCategory(NotificationCompat.CATEGORY_CALL)
-                    .setOngoing(true)
+                    .apply {
+                        if (lockConfigured) {
+                            setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                        }
+                    }.setOngoing(true)
                     .setAutoCancel(false)
                     .setContentIntent(openPendingIntent)
                     .addAction(
@@ -352,6 +389,17 @@ class CallNotificationHelper
             cancelIncomingCallNotification()
             cancelOngoingCallNotification()
         }
+
+        private fun visiblePeerLabel(
+            peerName: String?,
+            identityHash: String,
+            lockConfigured: Boolean,
+        ): String =
+            if (lockConfigured) {
+                context.getString(R.string.notif_locked_call_caller)
+            } else {
+                peerName ?: formatIdentityHash(identityHash)
+            }
 
         private fun formatIdentityHash(hash: String): String {
             return if (hash.length > 12) {

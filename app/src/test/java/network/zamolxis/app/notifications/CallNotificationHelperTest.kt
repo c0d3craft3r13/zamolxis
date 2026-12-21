@@ -4,7 +4,12 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
+import androidx.core.app.NotificationCompat
+import io.mockk.every
+import io.mockk.mockk
+import network.zamolxis.app.security.AppLockRepository
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -29,6 +34,7 @@ import org.robolectric.annotation.Config
 class CallNotificationHelperTest {
     private lateinit var context: Context
     private lateinit var notificationManager: NotificationManager
+    private lateinit var appLockRepository: AppLockRepository
     private lateinit var helper: CallNotificationHelper
 
     @Before
@@ -40,7 +46,10 @@ class CallNotificationHelperTest {
         val app = shadowOf(context as Application)
         app.grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
 
-        helper = CallNotificationHelper(context)
+        appLockRepository = mockk()
+        every { appLockRepository.isConfigured } returns false
+
+        helper = CallNotificationHelper(context, appLockRepository)
     }
 
     // ========== Notification Channel Tests ==========
@@ -48,7 +57,7 @@ class CallNotificationHelperTest {
     @Test
     fun `creates incoming call notification channel`() {
         // Re-instantiate to trigger channel creation
-        helper = CallNotificationHelper(context)
+        helper = CallNotificationHelper(context, appLockRepository)
 
         // Verify incoming call channel was created
         val channels = notificationManager.notificationChannels
@@ -60,7 +69,7 @@ class CallNotificationHelperTest {
 
     @Test
     fun `creates ongoing call notification channel`() {
-        helper = CallNotificationHelper(context)
+        helper = CallNotificationHelper(context, appLockRepository)
 
         // Verify ongoing call channel was created
         val channels = notificationManager.notificationChannels
@@ -72,7 +81,7 @@ class CallNotificationHelperTest {
 
     @Test
     fun `creates both notification channels`() {
-        helper = CallNotificationHelper(context)
+        helper = CallNotificationHelper(context, appLockRepository)
 
         // Should create exactly 2 channels
         val channels = notificationManager.notificationChannels
@@ -125,7 +134,7 @@ class CallNotificationHelperTest {
         app.denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
 
         // Create a new helper after permission change
-        helper = CallNotificationHelper(context)
+        helper = CallNotificationHelper(context, appLockRepository)
 
         helper.showIncomingCallNotification(
             identityHash = "abc123",
@@ -184,7 +193,7 @@ class CallNotificationHelperTest {
         app.denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
 
         // Create a new helper after permission change
-        helper = CallNotificationHelper(context)
+        helper = CallNotificationHelper(context, appLockRepository)
 
         helper.showOngoingCallNotification(
             identityHash = "abc123",
@@ -539,5 +548,87 @@ class CallNotificationHelperTest {
             "Ongoing call notification should be ongoing",
             notification.flags and android.app.Notification.FLAG_ONGOING_EVENT != 0,
         )
+    }
+
+    // ========== App Lock Privacy Tests ==========
+
+    @Test
+    fun `incoming call channel uses VISIBILITY_PUBLIC when app lock is not configured`() {
+        val channel = notificationManager.getNotificationChannel("incoming_calls")
+        assertNotNull("Incoming call channel should exist", channel)
+        assertEquals(NotificationCompat.VISIBILITY_PUBLIC, channel.lockscreenVisibility)
+    }
+
+    // There is deliberately no test that the channel turns private once the lock is
+    // configured: Android keeps a channel's settings from its first creation and
+    // ignores them on every later createNotificationChannel with the same id, so an
+    // install that had no PIN when the channel was made keeps a public channel for
+    // good. What actually protects the caller is that the name never reaches the
+    // notification — see the two tests below.
+
+    @Test
+    fun `showIncomingCallNotification hides caller name and sets VISIBILITY_PRIVATE when app lock is configured`() {
+        every { appLockRepository.isConfigured } returns true
+
+        val testHash = "abc123def456789012345678901234567890"
+        helper.showIncomingCallNotification(
+            identityHash = testHash,
+            callerName = "Alice Secret",
+        )
+
+        val notification =
+            shadowOf(notificationManager).getNotification(
+                CallNotificationHelper.NOTIFICATION_ID_INCOMING_CALL,
+            )
+        assertNotNull("Notification should exist", notification)
+        val shadowNotification = shadowOf(notification)
+        assertEquals("Incoming Voice Call", shadowNotification.contentTitle)
+        assertEquals("Hidden caller", shadowNotification.contentText)
+        assertFalse(shadowNotification.contentText?.toString()?.contains("Alice") == true)
+        assertFalse(shadowNotification.contentText?.toString()?.contains("abc123") == true)
+        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, notification.visibility)
+
+        val fullScreenSavedIntent = shadowOf(notification.fullScreenIntent).savedIntent
+        assertEquals(testHash, fullScreenSavedIntent.getStringExtra(CallNotificationHelper.EXTRA_IDENTITY_HASH))
+        assertEquals("Hidden caller", fullScreenSavedIntent.getStringExtra(CallNotificationHelper.EXTRA_CALLER_NAME))
+    }
+
+    @Test
+    fun `showIncomingCallNotification keeps caller name and VISIBILITY_PUBLIC when app lock is not configured`() {
+        helper.showIncomingCallNotification(
+            identityHash = "abc123",
+            callerName = "John Doe",
+        )
+
+        val notification =
+            shadowOf(notificationManager).getNotification(
+                CallNotificationHelper.NOTIFICATION_ID_INCOMING_CALL,
+            )
+        assertNotNull("Notification should exist", notification)
+        assertEquals("John Doe", shadowOf(notification).contentText)
+        assertEquals(NotificationCompat.VISIBILITY_PUBLIC, notification.visibility)
+    }
+
+    @Test
+    fun `showOngoingCallNotification hides peer name and sets VISIBILITY_PRIVATE when app lock is configured`() {
+        every { appLockRepository.isConfigured } returns true
+
+        helper.showOngoingCallNotification(
+            identityHash = "abc123def456789012345678901234567890",
+            peerName = "Jane Secret",
+            duration = 90,
+        )
+
+        val notification =
+            shadowOf(notificationManager).getNotification(
+                CallNotificationHelper.NOTIFICATION_ID_ONGOING_CALL,
+            )
+        assertNotNull("Notification should exist", notification)
+        val shadowNotification = shadowOf(notification)
+        assertEquals("Voice Call", shadowNotification.contentTitle)
+        assertEquals("Hidden caller - 01:30", shadowNotification.contentText)
+        assertFalse(shadowNotification.contentText?.toString()?.contains("Jane") == true)
+        assertFalse(shadowNotification.contentText?.toString()?.contains("abc123") == true)
+        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, notification.visibility)
     }
 }

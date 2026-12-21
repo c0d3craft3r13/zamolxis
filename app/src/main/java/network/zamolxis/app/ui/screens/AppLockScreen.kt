@@ -1,5 +1,6 @@
 package network.zamolxis.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,15 +34,48 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import network.zamolxis.app.R
 import network.zamolxis.app.security.AppLockRepository
 import java.util.Locale
+
+@Composable
+internal fun AppLockContent(
+    locked: Boolean,
+    content: @Composable () -> Unit,
+) {
+    // NavHost can register back handlers after the overlay, even while locked.
+    val dispatcherOwner = rememberNavigationEventDispatcherOwner(enabled = !locked)
+    CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides dispatcherOwner) {
+        Box(modifier = if (locked) lockedAppContentModifier else Modifier.fillMaxSize()) {
+            content()
+        }
+    }
+}
+
+private val lockedAppContentModifier =
+    Modifier
+        .fillMaxSize()
+        .clearAndSetSemantics {}
+        // Keyboard and D-pad focus search is independent of semantics. Keep
+        // the content composed and measured, but skip placement while locked.
+        .layout { measurable, constraints ->
+            val content = measurable.measure(constraints)
+            layout(content.width, content.height) {}
+        }
 
 /**
  * The PIN pad drawn over the app's contents while it is locked.
@@ -52,6 +88,7 @@ import java.util.Locale
  * @param onSubmit called with the digits entered; the caller decides what they
  *   mean. The field clears on every submission, correct or not, so a wrong
  *   entry leaves nothing on screen to compare against the next attempt.
+ * @param onBack moves the task to the background without dismissing the lock.
  * @param lockoutRemainingMs how long until a PIN will be judged again, or zero.
  *   Shown as a countdown, but the keypad stays live throughout: the duress PIN
  *   is honoured during a lockout, and a pad that refused input would take that
@@ -63,10 +100,22 @@ fun AppLockScreen(
     failedAttempts: Int,
     busy: Boolean,
     onSubmit: (String) -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
     lockoutRemainingMs: Long = 0L,
 ) {
+    BackHandler(onBack = onBack)
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(focusManager) {
+        // A message editor may already have focus when the app locks.
+        focusManager.clearFocus(force = true)
+    }
+
     var pin by remember { mutableStateOf("") }
+    val digitsEntered = pin.length
+    // Hoisted: stringResource is not callable inside a semantics block.
+    val digitsLabel = stringResource(R.string.app_lock_digits_entered, digitsEntered)
+    val attemptsLabel = stringResource(R.string.app_lock_failed_attempts, failedAttempts)
 
     // Clearing on every attempt, not only on failure: leaving the digits up
     // after a submission would let a bystander read the PIN off the screen.
@@ -103,6 +152,10 @@ fun AppLockScreen(
         ) {
             Text(
                 text = stringResource(R.string.app_lock_title),
+                modifier =
+                    Modifier.semantics {
+                        stateDescription = digitsLabel
+                    },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -116,6 +169,14 @@ fun AppLockScreen(
                             stringResource(R.string.app_lock_locked_out, formatRemaining(lockoutRemainingMs))
                         failedAttempts > 0 -> stringResource(R.string.app_lock_incorrect)
                         else -> stringResource(R.string.app_lock_subtitle)
+                    },
+                modifier =
+                    Modifier.semantics {
+                        if (failedAttempts > 0) {
+                            stateDescription = attemptsLabel
+                        }
+                        // Keep the countdown readable without announcing every tick.
+                        if (lockoutRemainingMs == 0L) liveRegion = LiveRegionMode.Polite
                     },
                 style = MaterialTheme.typography.bodyMedium,
                 color =

@@ -121,8 +121,14 @@ object ZamolxisDatabaseFactory {
     fun create(context: Context): ZamolxisDatabase {
         SqlCipherNative.ensureLoaded()
         val appContext = context.applicationContext
-        val passphrase = keyStore(appContext).loadOrCreate()
-        PlaintextDatabaseMigration.migrateIfNeeded(appContext.getDatabasePath(DATABASE_NAME), passphrase)
+        // Key and conversion inside one lock: the other process must not be
+        // converting the same file while this one does. See
+        // DatabaseKeyStore.withPassphrase.
+        val passphrase =
+            keyStore(appContext).withPassphrase { key ->
+                PlaintextDatabaseMigration.migrateIfNeeded(appContext.getDatabasePath(DATABASE_NAME), key)
+                key
+            }
 
         val builder =
             Room.databaseBuilder(
@@ -161,9 +167,10 @@ object ZamolxisDatabaseFactory {
     ): ByteArray {
         SqlCipherNative.ensureLoaded()
         val appContext = context.applicationContext
-        val passphrase = keyStore(appContext).loadOrCreate()
-        PlaintextDatabaseMigration.migrateIfNeeded(appContext.getDatabasePath(databaseName), passphrase)
-        return passphrase
+        return keyStore(appContext).withPassphrase { key ->
+            PlaintextDatabaseMigration.migrateIfNeeded(appContext.getDatabasePath(databaseName), key)
+            key
+        }
     }
 
     /** The passphrase store for this app, keyed by the Keystore-backed encryptor. */
