@@ -18,10 +18,18 @@ through one shared writer across both processes; the database encryption migrati
 and the app lock were hardened. 7565 tests pass, detekt and ktlint are clean, and the
 release APKs build locally (R8, four ABI splits).
 
-Tagged `-beta` on purpose: the workflow marks a hyphenated tag as a prerelease, and
-the rewritten migration path has never run on a device. **Nobody should call this
-stable until an upgrade from a plaintext database has been tried on a phone** — the
-path is covered by unit tests only, which cannot exercise real SQLCipher.
+Tagged `-beta` on purpose, and CI is green on `b11b3aa8b`: every job, including the
+emulator ones. `DatabaseEncryptionMigrationInstrumentedTest` and
+`EncryptedDatabaseOpenInstrumentedTest` run on API 34 against real SQLCipher and do
+cover the upgrade: rows and `user_version` survive, nothing readable stays on disk,
+running it twice is harmless, Room opens the result. So the history-loss risk is
+tested, contrary to what this file said before.
+
+What is still untested: **two processes converting at once**, which is what the new
+file lock exists for — no test covers `withPassphrase` contention. And none of the
+app-lock work is covered by a UI test on a device: the lock in its own window, the
+screen reader and D-pad under it, back sending the app to the background, and
+notification redaction with a PIN set.
 
 Quality gates, in the order that matters: `ktlintSourceCheck` is the gate on Kotlin
 sources — `ktlintCheck` is the Gradle plugin's own task, sees only `.kts`, and is
