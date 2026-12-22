@@ -84,19 +84,6 @@ subprojects {
             baseline = file("$projectDir/detekt-baseline.xml")
         }
 
-        // detekt 1.23.8 embeds a Kotlin compiler that only knows JVM targets up to 22,
-        // and it passes the JDK running Gradle straight through as --jvm-target. CI is on
-        // JDK 25, where every detekt task died at startup with `Invalid value (25)` —
-        // before analysing a single file, so the gate reported nothing rather than
-        // passing. Locally it went unnoticed because the daemon runs on JDK 21. Pinned
-        // to the toolchain the modules compile against; remove once detekt ships a
-        // compiler that accepts 25.
-        tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
-            jvmTarget = "21"
-        }
-        tasks.withType<io.gitlab.arturbosch.detekt.DetektCreateBaselineTask>().configureEach {
-            jvmTarget = "21"
-        }
         // Add custom Zamolxis detekt rules
         dependencies {
             "detektPlugins"(project(":detekt-rules"))

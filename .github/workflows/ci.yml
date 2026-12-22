@@ -52,6 +52,19 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Set up JDK 21
+        # This job pinned no JDK and took the runner's default, now 25. detekt 1.23.8
+        # embeds a Kotlin compiler that cannot parse a JDK 25 version string
+        # ("25.0.5.1"), so every detekt task threw while building its analysis
+        # environment, before reading a single file: the gate was reporting nothing,
+        # not passing. The other jobs pin 25 on purpose and are unaffected — only the
+        # tools in this one need a JDK they can run on. Raise this once detekt ships a
+        # compiler that accepts 25.
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6.3.0
         with:
