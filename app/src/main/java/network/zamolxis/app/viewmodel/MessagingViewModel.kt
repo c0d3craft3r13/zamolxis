@@ -158,8 +158,8 @@ class MessagingViewModel
         val isTransportEnabled: StateFlow<Boolean> = _isTransportEnabled
 
         // Track the currently active conversation - drives reactive message loading
-        private val _currentConversation = MutableStateFlow<String?>(null)
-        val currentConversationHash: StateFlow<String?> = _currentConversation.asStateFlow()
+        private val _currentConversationHash = MutableStateFlow<String?>(null)
+        val currentConversationHash: StateFlow<String?> = _currentConversationHash.asStateFlow()
         private var currentPeerName: String = "Unknown"
 
         // Messages automatically update when conversation changes OR database changes
@@ -173,7 +173,7 @@ class MessagingViewModel
         val messages: Flow<PagingData<MessageUi>> =
             kotlinx.coroutines.flow
                 .combine(
-                    _currentConversation,
+                    _currentConversationHash,
                     settingsRepository.sortMessagesBySentTime,
                 ) { peerHash, sortBySent -> peerHash to sortBySent }
                 .flatMapLatest { (peerHash, sortBySent) ->
@@ -195,7 +195,7 @@ class MessagingViewModel
 
         // Announce info for online status - updates in real-time when new announces arrive
         val announceInfo: StateFlow<network.zamolxis.app.data.repository.Announce?> =
-            _currentConversation
+            _currentConversationHash
                 .flatMapLatest { peerHash ->
                     if (peerHash != null) {
                         announceRepository.getAnnounceFlow(peerHash)
@@ -210,7 +210,7 @@ class MessagingViewModel
 
         // Durable last verified packet received from the current peer.
         val peerActivity: StateFlow<network.zamolxis.app.data.db.entity.PeerActivityEntity?> =
-            _currentConversation
+            _currentConversationHash
                 .flatMapLatest { peerHash ->
                     if (peerHash != null) {
                         flow<network.zamolxis.app.data.db.entity.PeerActivityEntity?> {
@@ -228,7 +228,7 @@ class MessagingViewModel
 
         // Link state for current conversation - provides real-time connectivity status
         val conversationLinkState: StateFlow<network.zamolxis.app.service.ConversationLinkManager.LinkState?> =
-            _currentConversation
+            _currentConversationHash
                 .flatMapLatest { peerHash ->
                     if (peerHash != null) {
                         flow<network.zamolxis.app.service.ConversationLinkManager.LinkState?> {
@@ -394,7 +394,7 @@ class MessagingViewModel
         // Expose current conversation's link state for UI
         val currentLinkState: StateFlow<ConversationLinkManager.LinkState?> =
             combine(
-                _currentConversation,
+                _currentConversationHash,
                 conversationLinkManager.linkStates,
             ) { peerHash, linkStates ->
                 peerHash?.let { linkStates[it] }
@@ -445,7 +445,7 @@ class MessagingViewModel
 
         // Contact status for current conversation - updates reactively
         val isContactSaved: StateFlow<Boolean> =
-            _currentConversation
+            _currentConversationHash
                 .flatMapLatest { peerHash ->
                     if (peerHash != null) {
                         contactRepository.hasContactFlow(peerHash)
@@ -739,7 +739,7 @@ class MessagingViewModel
          * Emits result via [contactToggleResult] for UI feedback.
          */
         fun toggleContact() {
-            val peerHash = _currentConversation.value ?: return
+            val peerHash = _currentConversationHash.value ?: return
             viewModelScope.launch {
                 try {
                     val wasContact = contactRepository.hasContact(peerHash)
@@ -779,7 +779,7 @@ class MessagingViewModel
             deleteConversation: Boolean,
             blackholeEnabled: Boolean,
         ) {
-            val peerHash = _currentConversation.value ?: return
+            val peerHash = _currentConversationHash.value ?: return
             viewModelScope.launch {
                 try {
                     val publicKey = resolvePeerPublicKey(peerHash)
@@ -1132,7 +1132,7 @@ class MessagingViewModel
             peerName: String = "Unknown",
         ) {
             // Flush any pending draft save for the previous conversation
-            val previousHash = _currentConversation.value
+            val previousHash = _currentConversationHash.value
             draftSaveJob?.cancel()
             draftSaveJob = null
             if (previousHash != null && previousHash != destinationHash) {
@@ -1144,7 +1144,7 @@ class MessagingViewModel
 
             // Set current conversation - this triggers the reactive Flow to load messages
             currentPeerName = peerName
-            _currentConversation.value = destinationHash
+            _currentConversationHash.value = destinationHash
             lastDraftText = ""
 
             // Enable fast polling (1s) for active conversation
@@ -1189,14 +1189,14 @@ class MessagingViewModel
          * Re-checks the active conversation after the delay to prevent saving to the wrong chat.
          */
         fun onDraftTextChanged(text: String) {
-            val peerHash = _currentConversation.value ?: return
+            val peerHash = _currentConversationHash.value ?: return
             lastDraftText = text
             draftSaveJob?.cancel()
             draftSaveJob =
                 viewModelScope.launch {
                     kotlinx.coroutines.delay(DRAFT_SAVE_DEBOUNCE_MS)
                     // Re-check: only save if still in the same conversation
-                    if (_currentConversation.value == peerHash) {
+                    if (_currentConversationHash.value == peerHash) {
                         try {
                             conversationRepository.saveDraft(peerHash, text)
                         } catch (e: Exception) {
@@ -1634,7 +1634,7 @@ class MessagingViewModel
             replyToMessageId: String?,
         ) {
             if (
-                _currentConversation.value == destinationHash &&
+                _currentConversationHash.value == destinationHash &&
                 lastDraftText == submittedText
             ) {
                 draftSaveJob?.cancel()
@@ -2986,7 +2986,7 @@ class MessagingViewModel
          * @param messageId The ID (hash) of the message to delete
          */
         fun deleteMessage(messageId: String) {
-            val conversationHash = _currentConversation.value
+            val conversationHash = _currentConversationHash.value
             if (conversationHash == null) {
                 Log.e(TAG, "Cannot delete message: no active conversation")
                 return
@@ -3025,7 +3025,7 @@ class MessagingViewModel
          * @return Recommended codec profile, or DEFAULT if probing fails
          */
         suspend fun getRecommendedCodecProfile(): CodecProfile {
-            val destHash = _currentConversation.value
+            val destHash = _currentConversationHash.value
             val destHashBytes = destHash?.let { validateDestinationHash(it) }
 
             return if (destHashBytes != null) {

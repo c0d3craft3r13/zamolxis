@@ -34,6 +34,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import network.zamolxis.app.data.repository.Message as DataMessage
 
+// LongParameterList: this collector is the single place that turns inbound
+// protocol events into stored rows and notifications, so it legitimately needs
+// every repository involved. Grouping them into a holder would hide the
+// dependencies from the graph without reducing them.
+
 /**
  * Application-level service that continuously collects messages and announces from the Reticulum protocol
  * and saves them to the database. This runs independently of any UI components, ensuring
@@ -48,10 +53,6 @@ import network.zamolxis.app.data.repository.Message as DataMessage
  * - UI updates via repository flows
  * - De-duplication to avoid double-persistence
  */
-// LongParameterList: this collector is the single place that turns inbound
-// protocol events into stored rows and notifications, so it legitimately needs
-// every repository involved. Grouping them into a holder would hide the
-// dependencies from the graph without reducing them.
 @Suppress("LongParameterList")
 @Singleton
 class MessageCollector
@@ -708,10 +709,6 @@ class MessageCollector
         }
 
         /**
-         * Get peer name with fallback - uses PeerNameResolver for consistent lookup across the app
-         */
-
-        /**
          * Run an inbound message through the post-quantum layer.
          *
          * Never returns null and never drops a message. A sealed payload that
@@ -764,6 +761,9 @@ class MessageCollector
             }
         }
 
+        /**
+         * Get peer name with fallback - uses PeerNameResolver for consistent lookup across the app
+         */
         private suspend fun getPeerNameWithFallback(peerHash: String): String {
             val resolvedName =
                 PeerNameResolver.resolve(

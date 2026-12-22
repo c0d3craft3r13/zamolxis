@@ -74,15 +74,14 @@ class CallNotificationHelper
          *
          * @return true if full-screen intents are available
          */
-        fun canUseFullScreenIntent(): Boolean {
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        fun canUseFullScreenIntent(): Boolean =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 nm.canUseFullScreenIntent()
             } else {
                 // Before Android 14, all apps with USE_FULL_SCREEN_INTENT in manifest get it
                 true
             }
-        }
 
         /**
          * Get an Intent to open the system settings page where the user can grant
@@ -90,8 +89,8 @@ class CallNotificationHelper
          *
          * Only relevant on Android 14+ (API 34). On older versions returns null.
          */
-        fun getFullScreenIntentSettingsIntent(): Intent? {
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        fun getFullScreenIntentSettingsIntent(): Intent? =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 Intent(
                     Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
                     android.net.Uri.parse("package:${context.packageName}"),
@@ -99,7 +98,6 @@ class CallNotificationHelper
             } else {
                 null
             }
-        }
 
         /**
          * Check if the app has the "Display over other apps" (SYSTEM_ALERT_WINDOW) permission.
@@ -110,20 +108,17 @@ class CallNotificationHelper
          *
          * @return true if overlay permission is granted
          */
-        fun canDrawOverlays(): Boolean {
-            return Settings.canDrawOverlays(context)
-        }
+        fun canDrawOverlays(): Boolean = Settings.canDrawOverlays(context)
 
         /**
          * Get an Intent to open the system settings page where the user can grant
          * the "Display over other apps" permission for this app.
          */
-        fun getOverlayPermissionSettingsIntent(): Intent {
-            return Intent(
+        fun getOverlayPermissionSettingsIntent(): Intent =
+            Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 android.net.Uri.parse("package:${context.packageName}"),
             )
-        }
 
         /**
          * Create notification channels for call notifications.
@@ -401,13 +396,12 @@ class CallNotificationHelper
                 peerName ?: formatIdentityHash(identityHash)
             }
 
-        private fun formatIdentityHash(hash: String): String {
-            return if (hash.length > 12) {
+        private fun formatIdentityHash(hash: String): String =
+            if (hash.length > 12) {
                 "${hash.take(6)}...${hash.takeLast(6)}"
             } else {
                 hash
             }
-        }
 
         private fun formatDuration(seconds: Long): String {
             val mins = seconds / 60

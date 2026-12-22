@@ -44,7 +44,8 @@ class DeliveryStatusWriterTest {
     fun setup() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         database =
-            Room.inMemoryDatabaseBuilder(context, ZamolxisDatabase::class.java)
+            Room
+                .inMemoryDatabaseBuilder(context, ZamolxisDatabase::class.java)
                 .allowMainThreadQueries()
                 .build()
         messageDao = database.messageDao()
@@ -193,8 +194,7 @@ class DeliveryStatusWriterTest {
             assertEquals("delivered", stored()?.status)
         }
 
-    private suspend fun stored(identityHash: String = IDENTITY_HASH) =
-        messageDao.getMessageById(HASH, identityHash)
+    private suspend fun stored(identityHash: String = IDENTITY_HASH) = messageDao.getMessageById(HASH, identityHash)
 
     private fun identity(
         hash: String,

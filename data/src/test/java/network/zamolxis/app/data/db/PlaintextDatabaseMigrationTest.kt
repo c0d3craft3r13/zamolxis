@@ -36,8 +36,7 @@ class PlaintextDatabaseMigrationTest {
     private fun writePlaintextDatabase(file: File = dbFile()): File =
         file.apply { writeBytes(magic + ByteArray(512) { it.toByte() }) }
 
-    private fun writeEncryptedDatabase(file: File = dbFile()): File =
-        file.apply { writeBytes(ByteArray(512) { (it * 31 + 7).toByte() }) }
+    private fun writeEncryptedDatabase(file: File = dbFile()): File = file.apply { writeBytes(ByteArray(512) { (it * 31 + 7).toByte() }) }
 
     @Test
     fun `recognises an unencrypted database`() {

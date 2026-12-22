@@ -31,81 +31,106 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class PeerActivityCollectorTest {
     @Test
-    fun `collector records inbound events and rejects unverified states`() = runTest {
-        val backend = mockk<RnsBackend>()
-        val core = mockk<RnsCore>()
-        val lxmf = mockk<RnsLxmf>()
-        val telemetryApi = mockk<RnsTelemetry>()
-        val transportAdmin = mockk<RnsTransportAdmin>()
-        val persistence = mockk<ServicePersistenceManager>()
-        val deliveryStatusWriter = mockk<DeliveryStatusWriter>()
-        val messages = MutableSharedFlow<ReceivedMessage>(extraBufferCapacity = 4)
-        val announces = MutableSharedFlow<AnnounceEvent>(extraBufferCapacity = 4)
-        val statuses = MutableSharedFlow<DeliveryStatusUpdate>(extraBufferCapacity = 8)
-        val telemetry = MutableSharedFlow<LocationTelemetry>(extraBufferCapacity = 4)
-        val links = MutableSharedFlow<LinkEvent>(extraBufferCapacity = 4)
-        val reactions = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    fun `collector records inbound events and rejects unverified states`() =
+        runTest {
+            val backend = mockk<RnsBackend>()
+            val core = mockk<RnsCore>()
+            val lxmf = mockk<RnsLxmf>()
+            val telemetryApi = mockk<RnsTelemetry>()
+            val transportAdmin = mockk<RnsTransportAdmin>()
+            val persistence = mockk<ServicePersistenceManager>()
+            val deliveryStatusWriter = mockk<DeliveryStatusWriter>()
+            val messages = MutableSharedFlow<ReceivedMessage>(extraBufferCapacity = 4)
+            val announces = MutableSharedFlow<AnnounceEvent>(extraBufferCapacity = 4)
+            val statuses = MutableSharedFlow<DeliveryStatusUpdate>(extraBufferCapacity = 8)
+            val telemetry = MutableSharedFlow<LocationTelemetry>(extraBufferCapacity = 4)
+            val links = MutableSharedFlow<LinkEvent>(extraBufferCapacity = 4)
+            val reactions = MutableSharedFlow<String>(extraBufferCapacity = 4)
 
-        every { backend.core } returns core
-        every { backend.lxmf } returns lxmf
-        every { backend.telemetry } returns telemetryApi
-        every { backend.transportAdmin } returns transportAdmin
-        every { lxmf.observeMessages() } returns messages
-        every { lxmf.observeDeliveryStatus() } returns statuses
-        every { core.observeAnnounces() } returns announces
-        every { core.observeLinks() } returns links
-        every { telemetryApi.locationTelemetryFlow } returns telemetry
-        every { transportAdmin.reactionReceivedFlow } returns reactions
-        coEvery { persistence.recordPeerActivity(any(), any(), any()) } returns true
-        coEvery { persistence.persistIncomingMessageActivity(any(), any(), any(), any()) } returns true
-        coEvery { persistence.persistReactionActivity(any(), any(), any()) } returns true
-        coEvery { persistence.persistDeliveryProof(any(), any()) } returns true
-        every { persistence.deliveryStatusWriter } returns deliveryStatusWriter
-        // Every status event now reaches the shared writer; only verified proofs
-        // additionally become peer activity.
-        coEvery { deliveryStatusWriter.record(any(), any()) } returns DeliveryStatusWriter.Outcome.APPLIED
-        coEvery { persistence.persistTelemetryActivity(any(), any(), any(), any()) } returns true
+            every { backend.core } returns core
+            every { backend.lxmf } returns lxmf
+            every { backend.telemetry } returns telemetryApi
+            every { backend.transportAdmin } returns transportAdmin
+            every { lxmf.observeMessages() } returns messages
+            every { lxmf.observeDeliveryStatus() } returns statuses
+            every { core.observeAnnounces() } returns announces
+            every { core.observeLinks() } returns links
+            every { telemetryApi.locationTelemetryFlow } returns telemetry
+            every { transportAdmin.reactionReceivedFlow } returns reactions
+            coEvery { persistence.recordPeerActivity(any(), any(), any()) } returns true
+            coEvery { persistence.persistIncomingMessageActivity(any(), any(), any(), any()) } returns true
+            coEvery { persistence.persistReactionActivity(any(), any(), any()) } returns true
+            coEvery { persistence.persistDeliveryProof(any(), any()) } returns true
+            every { persistence.deliveryStatusWriter } returns deliveryStatusWriter
+            // Every status event now reaches the shared writer; only verified proofs
+            // additionally become peer activity.
+            coEvery { deliveryStatusWriter.record(any(), any()) } returns DeliveryStatusWriter.Outcome.APPLIED
+            coEvery { persistence.persistTelemetryActivity(any(), any(), any(), any()) } returns true
+            stubAnnouncePersistence(persistence)
+
+            val collector = PeerActivityCollector(backend, persistence) { 500L }
+            val firstJob = collector.start(this)
+            val secondJob = collector.start(this)
+            assertSame(firstJob, secondJob)
+            runCurrent()
+
+            val source = ByteArray(16) { it.toByte() }
+            messages.emit(ReceivedMessage("message", "hello", source, ByteArray(16), Long.MAX_VALUE))
+            val announcePublicKey = ByteArray(32) { (it + 1).toByte() }
+            val announceIdentityHash = ByteArray(16) { (it + 32).toByte() }
+            announces.emit(lxmfDeliveryAnnounce(source, announceIdentityHash, announcePublicKey))
+            announces.emit(lxmfDeliveryAnnounce(source, announceIdentityHash, byteArrayOf()))
+            statuses.emit(DeliveryStatusUpdate("delivered", "delivered", Long.MAX_VALUE))
+            statuses.emit(DeliveryStatusUpdate("failed", "failed", Long.MAX_VALUE))
+            statuses.emit(DeliveryStatusUpdate("propagated", "propagated", Long.MAX_VALUE))
+            telemetry.emit(LocationTelemetry(lat = 1.0, lng = 2.0, acc = 3f, ts = Long.MAX_VALUE, sourceHash = "direct", isDirect = true))
+            telemetry.emit(LocationTelemetry(lat = 1.0, lng = 2.0, acc = 3f, ts = Long.MAX_VALUE, sourceHash = "relayed", isDirect = false))
+            reactions.emit(
+                """{"reaction_to":"target","emoji":"👍","sender":"spoofed-peer","source_hash":"reaction-peer","timestamp":123}""",
+            )
+            reactions.emit("not-json")
+            val link = mockk<Link>()
+            every { link.destination.hexHash } returns "linked-peer"
+            links.emit(LinkEvent.Established(link))
+            links.emit(LinkEvent.Closed(link, "closed"))
+            runCurrent()
+
+            verifyInboundPersistence(persistence, deliveryStatusWriter, source, announcePublicKey)
+
+            firstJob.cancel()
+            runCurrent()
+            val restartedJob = collector.start(this)
+            assertNotSame(firstJob, restartedJob)
+            restartedJob.cancel()
+            advanceUntilIdle()
+        }
+
+    /**
+     * [ServicePersistenceManager.persistAnnounce] takes every field an announce
+     * carries, and ktlint puts each one on its own line. Kept out of the tests so
+     * they read as the events they emit rather than as sixteen lines of `any()`.
+     */
+    private fun stubAnnouncePersistence(persistence: ServicePersistenceManager) {
         coEvery {
             persistence.persistAnnounce(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
+                any(),
             )
         } returns true
-
-        val collector = PeerActivityCollector(backend, persistence) { 500L }
-        val firstJob = collector.start(this)
-        val secondJob = collector.start(this)
-        assertSame(firstJob, secondJob)
-        runCurrent()
-
-        val source = ByteArray(16) { it.toByte() }
-        messages.emit(ReceivedMessage("message", "hello", source, ByteArray(16), Long.MAX_VALUE))
-        val announcePublicKey = ByteArray(32) { (it + 1).toByte() }
-        val announceIdentityHash = ByteArray(16) { (it + 32).toByte() }
-        announces.emit(lxmfDeliveryAnnounce(source, announceIdentityHash, announcePublicKey))
-        announces.emit(lxmfDeliveryAnnounce(source, announceIdentityHash, byteArrayOf()))
-        statuses.emit(DeliveryStatusUpdate("delivered", "delivered", Long.MAX_VALUE))
-        statuses.emit(DeliveryStatusUpdate("failed", "failed", Long.MAX_VALUE))
-        statuses.emit(DeliveryStatusUpdate("propagated", "propagated", Long.MAX_VALUE))
-        telemetry.emit(LocationTelemetry(lat = 1.0, lng = 2.0, acc = 3f, ts = Long.MAX_VALUE, sourceHash = "direct", isDirect = true))
-        telemetry.emit(LocationTelemetry(lat = 1.0, lng = 2.0, acc = 3f, ts = Long.MAX_VALUE, sourceHash = "relayed", isDirect = false))
-        reactions.emit(
-            """{"reaction_to":"target","emoji":"👍","sender":"spoofed-peer","source_hash":"reaction-peer","timestamp":123}""",
-        )
-        reactions.emit("not-json")
-        val link = mockk<Link>()
-        every { link.destination.hexHash } returns "linked-peer"
-        links.emit(LinkEvent.Established(link))
-        links.emit(LinkEvent.Closed(link, "closed"))
-        runCurrent()
-
-        verifyInboundPersistence(persistence, deliveryStatusWriter, source, announcePublicKey)
-
-        firstJob.cancel()
-        runCurrent()
-        val restartedJob = collector.start(this)
-        assertNotSame(firstJob, restartedJob)
-        restartedJob.cancel()
-        advanceUntilIdle()
     }
 
     private fun lxmfDeliveryAnnounce(

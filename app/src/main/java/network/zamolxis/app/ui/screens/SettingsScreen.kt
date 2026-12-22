@@ -223,9 +223,10 @@ fun SettingsScreen(
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     val clip = ClipData.newPlainText("Shared instance access configuration", event.configuration)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        clip.description.extras = PersistableBundle().apply {
-                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                        }
+                        clip.description.extras =
+                            PersistableBundle().apply {
+                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
                     }
                     clipboard.setPrimaryClip(clip)
                     snackbarHostState.showSnackbar(
@@ -233,10 +234,11 @@ fun SettingsScreen(
                         duration = SnackbarDuration.Short,
                     )
                 }
-                SharedInstanceAccessEvent.Unavailable -> snackbarHostState.showSnackbar(
-                    message = "Host access configuration is unavailable",
-                    duration = SnackbarDuration.Short,
-                )
+                SharedInstanceAccessEvent.Unavailable ->
+                    snackbarHostState.showSnackbar(
+                        message = "Host access configuration is unavailable",
+                        duration = SnackbarDuration.Short,
+                    )
             }
         }
     }

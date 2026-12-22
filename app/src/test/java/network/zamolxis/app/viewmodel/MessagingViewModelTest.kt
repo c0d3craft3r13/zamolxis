@@ -100,7 +100,6 @@ import network.zamolxis.app.data.repository.Message as DataMessage
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessagingViewModelTest {
-
     /**
      * The layer takes no part: the message goes out exactly as composed.
      *
@@ -226,19 +225,20 @@ class MessagingViewModelTest {
         }
 
     @Test
-    fun `voice message fields preserve selected codec2 wire mode`() = runTest {
-        val fields =
-            buildFieldsJson(
-                imageData = null,
-                imageFormat = null,
-                voiceBytes = byteArrayOf(1, 2, 3),
-                voiceMode = VoiceMessageFormat.CODEC2_1200.wireMode,
-            )
-        val audio = org.json.JSONObject(fields).getJSONArray("7")
+    fun `voice message fields preserve selected codec2 wire mode`() =
+        runTest {
+            val fields =
+                buildFieldsJson(
+                    imageData = null,
+                    imageFormat = null,
+                    voiceBytes = byteArrayOf(1, 2, 3),
+                    voiceMode = VoiceMessageFormat.CODEC2_1200.wireMode,
+                )
+            val audio = org.json.JSONObject(fields).getJSONArray("7")
 
-        assertEquals(0x04, audio.getInt(0))
-        assertEquals("010203", audio.getString(1))
-    }
+            assertEquals(0x04, audio.getInt(0))
+            assertEquals("010203", audio.getString(1))
+        }
 
     @get:Rule
     val instantExecutorRule = InstantTaskExecutorRule()
@@ -442,9 +442,7 @@ class MessagingViewModelTest {
      * Creates a ViewModel for tests that need custom mock setup BEFORE ViewModel creation.
      * Use runViewModelTest {} for most tests; use this with runTest {} only when needed.
      */
-    private fun createTestViewModel(
-        microphoneArbiter: MicrophoneAdmissionArbiter = MicrophoneAdmissionArbiter(),
-    ): MessagingViewModel =
+    private fun createTestViewModel(microphoneArbiter: MicrophoneAdmissionArbiter = MicrophoneAdmissionArbiter()): MessagingViewModel =
         MessagingViewModel(
             applicationContext,
             rnsCore,
@@ -541,6 +539,7 @@ class MessagingViewModelTest {
                 }
             val recordingFile = java.io.File.createTempFile("voice_deadline", ".ogg", applicationContext.cacheDir)
             val recording = RecordedAudio(recordingFile, durationMillis = 300_000L, sizeBytes = recordingFile.length())
+
             @Suppress("UNCHECKED_CAST")
             val recorderState =
                 VoiceMessageRecorder::class.java.getDeclaredField("_state").let { field ->
@@ -550,7 +549,9 @@ class MessagingViewModelTest {
 
             recorderState.value =
                 VoiceMessageRecordingState(
-                    recorderState = tech.torlando.lxst.recording.RecorderState.Completed(recording),
+                    recorderState =
+                        tech.torlando.lxst.recording.RecorderState
+                            .Completed(recording),
                     selectedRecording = recording,
                     selectedFormat = VoiceMessageFormat.OPUS_MEDIUM,
                 )
@@ -583,9 +584,10 @@ class MessagingViewModelTest {
                 )
             every { conversationLinkManager.observePeerActivity(testPeerHash) } returns flowOf(expected)
             val localViewModel = createTestViewModel()
-            val collection = launch(UnconfinedTestDispatcher(testScheduler)) {
-                localViewModel.peerActivity.collect { }
-            }
+            val collection =
+                launch(UnconfinedTestDispatcher(testScheduler)) {
+                    localViewModel.peerActivity.collect { }
+                }
 
             localViewModel.loadMessages(testPeerHash, testPeerName)
             advanceUntilIdle()

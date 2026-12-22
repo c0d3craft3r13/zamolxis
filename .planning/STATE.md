@@ -10,13 +10,22 @@ encryption at rest, and repairing quality gates that had stopped checking anythi
 
 ## Current Position
 
-Branch: `main` @ `a239a265f`
-Last activity: 2026-12-21
+Branch: `main` @ `0c01575f7`, pushed. Tag `v2.4.0-beta` pushed 2026-12-22.
+Last activity: 2026-12-22
 
-**Where work stopped (2026-12-22).** Release preparation. Delivery status goes
+**Where work stopped (2026-12-22).** Released as a prerelease. Delivery status goes
 through one shared writer across both processes; the database encryption migration
-and the app lock were hardened. Committed (`a239a265f` and the release-prep commit
-that follows it), **not pushed, not tagged**.
+and the app lock were hardened. 7565 tests pass, detekt and ktlint are clean, and the
+release APKs build locally (R8, four ABI splits).
+
+Tagged `-beta` on purpose: the workflow marks a hyphenated tag as a prerelease, and
+the rewritten migration path has never run on a device. **Nobody should call this
+stable until an upgrade from a plaintext database has been tried on a phone** — the
+path is covered by unit tests only, which cannot exercise real SQLCipher.
+
+Gradle on this machine: the daemon's 6 GiB heap does not fit beside the rest of 16 GiB.
+Two builds at once, or tests plus a release assemble, crash the JVM. Run one at a time,
+and for a release build pass `-Dorg.gradle.jvmargs="-Xmx3584m" --max-workers=2`.
 
 **Closed in this pass:**
 

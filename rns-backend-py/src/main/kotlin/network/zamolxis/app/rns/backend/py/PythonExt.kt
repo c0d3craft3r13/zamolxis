@@ -172,5 +172,4 @@ internal suspend fun <T> pyCall(block: suspend () -> T): T =
     }
 
 /** Throw the typed "feature not on this backend" error. */
-internal fun featureUnsupported(feature: String): Nothing =
-    throw RnsException(RnsError.FeatureUnsupported(feature))
+internal fun featureUnsupported(feature: String): Nothing = throw RnsException(RnsError.FeatureUnsupported(feature))

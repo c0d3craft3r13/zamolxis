@@ -494,6 +494,7 @@ class NotificationHelperTest {
             assertTrue("Notification for conversation A should be cancelled", messageNotification(hashA) == null)
             assertTrue("Notification for conversation B should still exist", messageNotification(hashB) != null)
         }
+
     @Test
     fun `cancelNotificationForConversation is idempotent`() =
         runBlocking {
@@ -518,9 +519,10 @@ class NotificationHelperTest {
             // Given: No notifications posted
 
             // When: Cancel a conversation that has no notification
-            val result = runCatching {
-                notificationHelper.cancelNotificationForConversation("nonexistent_hash")
-            }
+            val result =
+                runCatching {
+                    notificationHelper.cancelNotificationForConversation("nonexistent_hash")
+                }
 
             // Then: No exception thrown
             assertTrue("Cancellation of nonexistent notification should not throw", result.isSuccess)

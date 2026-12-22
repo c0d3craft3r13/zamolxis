@@ -29,7 +29,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import java.util.Locale
 import kotlinx.coroutines.launch
 import network.zamolxis.app.R
 import network.zamolxis.app.security.AppLockRepository
@@ -38,6 +37,7 @@ import network.zamolxis.app.security.ScreenSecurity
 import network.zamolxis.app.ui.components.CollapsibleSettingsCard
 import network.zamolxis.app.ui.components.findActivity
 import network.zamolxis.app.ui.screens.settings.dialogs.PinEntryDialog
+import java.util.Locale
 
 /**
  * Configures the unlock PIN and the duress PIN.

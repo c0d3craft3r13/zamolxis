@@ -125,42 +125,47 @@ class MessagingViewModelImageLoadingTest {
                         mockk<IdentityResolutionManager>().also {
                             coEvery { it.requestPathForContact(any()) } just Runs
                         },
-                    notificationHelper = mockk<NotificationHelper>().also {
-                        every { it.cancelNotificationForConversation(any()) } just Runs
-                    },
-                    rnsTelephony = mockk<RnsTelephony>().also {
-                        every { it.callState } returns MutableStateFlow(CallState.Idle)
-                    },
+                    notificationHelper =
+                        mockk<NotificationHelper>().also {
+                            every { it.cancelNotificationForConversation(any()) } just Runs
+                        },
+                    rnsTelephony =
+                        mockk<RnsTelephony>().also {
+                            every { it.callState } returns MutableStateFlow(CallState.Idle)
+                        },
                     // Stubbed to the pre-existing behaviour: content passes through
                     // untouched and no post-quantum fields are added, so these tests
                     // keep exercising exactly what they did before.
-                    pqMessageSealer = mockk<PqMessageSealer>().also {
-                        coEvery {
-                            it.prepareOutgoing(any(), any(), any(), any(), any(), any())
-                        } answers {
-                            val payload = arg<SealedPayload>(3)
-                            PqMessageSealer.Outgoing.Plain(
-                                wire =
-                                    PqMessageSealer.WirePayload(
-                                        content = payload.content,
-                                        imageData = payload.image?.bytes,
-                                        imageFormat = payload.image?.format,
-                                        fileAttachments =
-                                            payload.files.map { it.name to it.bytes }.ifEmpty { null },
-                                        audio = payload.audio?.let { it.mode to it.bytes },
-                                        replyQuote = payload.replyQuote,
-                                    ),
-                                reason = PlainReason.PEER_UNSUPPORTED,
-                            )
-                        }
-                        coEvery { it.onSendSucceeded(any(), any(), any()) } just Runs
-                    },
-                    pqKeyRepository = mockk<PqKeyRepository>().also {
-                        coEvery { it.keyChangeFingerprints(any()) } returns null
-                    },
-                    deliveryStatusWriter = mockk<DeliveryStatusWriter>().also {
-                        coEvery { it.record(any(), any()) } returns DeliveryStatusWriter.Outcome.APPLIED
-                    },
+                    pqMessageSealer =
+                        mockk<PqMessageSealer>().also {
+                            coEvery {
+                                it.prepareOutgoing(any(), any(), any(), any(), any(), any())
+                            } answers {
+                                val payload = arg<SealedPayload>(3)
+                                PqMessageSealer.Outgoing.Plain(
+                                    wire =
+                                        PqMessageSealer.WirePayload(
+                                            content = payload.content,
+                                            imageData = payload.image?.bytes,
+                                            imageFormat = payload.image?.format,
+                                            fileAttachments =
+                                                payload.files.map { it.name to it.bytes }.ifEmpty { null },
+                                            audio = payload.audio?.let { it.mode to it.bytes },
+                                            replyQuote = payload.replyQuote,
+                                        ),
+                                    reason = PlainReason.PEER_UNSUPPORTED,
+                                )
+                            }
+                            coEvery { it.onSendSucceeded(any(), any(), any()) } just Runs
+                        },
+                    pqKeyRepository =
+                        mockk<PqKeyRepository>().also {
+                            coEvery { it.keyChangeFingerprints(any()) } returns null
+                        },
+                    deliveryStatusWriter =
+                        mockk<DeliveryStatusWriter>().also {
+                            coEvery { it.record(any(), any()) } returns DeliveryStatusWriter.Outcome.APPLIED
+                        },
                 )
             advanceUntilIdle()
             testBody()

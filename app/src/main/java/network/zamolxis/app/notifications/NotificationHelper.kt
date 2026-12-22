@@ -62,8 +62,7 @@ class NotificationHelper
             const val EXTRA_PEER_NAME = "peer_name"
 
             @VisibleForTesting
-            internal fun messageNotificationTag(destinationHash: String): String =
-                NOTIFICATION_TAG_MESSAGE_PREFIX + destinationHash
+            internal fun messageNotificationTag(destinationHash: String): String = NOTIFICATION_TAG_MESSAGE_PREFIX + destinationHash
         }
 
         private val notificationManager = NotificationManagerCompat.from(context)
@@ -138,6 +137,10 @@ class NotificationHelper
                 true // No permission needed for Android 12 and below
             }
 
+        // ReturnCount: four guard clauses — master toggle, per-category preference,
+        // permission, and the active-conversation suppression. Each one is a reason
+        // not to notify; nesting them would say the same thing with more indentation.
+
         /**
          * Post a notification for a received message.
          *
@@ -146,9 +149,6 @@ class NotificationHelper
          * @param messagePreview Preview text of the message
          * @param isFavorite Whether the sender is a saved peer
          */
-        // ReturnCount: four guard clauses — master toggle, per-category preference,
-        // permission, and the active-conversation suppression. Each one is a reason
-        // not to notify; nesting them would say the same thing with more indentation.
         @Suppress("ReturnCount")
         suspend fun notifyMessageReceived(
             destinationHash: String,

@@ -45,7 +45,8 @@ class MessageDaoTest {
     fun setup() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         database =
-            Room.inMemoryDatabaseBuilder(context, ZamolxisDatabase::class.java)
+            Room
+                .inMemoryDatabaseBuilder(context, ZamolxisDatabase::class.java)
                 .allowMainThreadQueries()
                 .build()
         messageDao = database.messageDao()

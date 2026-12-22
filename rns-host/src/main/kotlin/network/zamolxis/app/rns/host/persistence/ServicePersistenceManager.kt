@@ -244,19 +244,6 @@ class ServicePersistenceManager(
     }
 
     /**
-     * Persist a received message to the database.
-     * Called from EventHandler.handleMessageEvent() in the service process.
-     *
-     * This includes identity scoping to ensure messages are saved to the correct identity.
-     *
-     * This is a suspend function that completes before returning, ensuring the message
-     * is fully persisted before sync completion is reported to the UI.
-     *
-     * @return true if the message was persisted (or already exists), false if blocked or error.
-     *         The caller should only broadcast to the app process if this returns true.
-     */
-    @Suppress("LongParameterList", "LongMethod", "ReturnCount") // Parameters mirror MessageEntity fields; early returns for clarity
-    /**
      * What this process can honestly say the post-quantum layer did to a message.
      *
      * [PqProtection.UNOPENED] whenever the message carries sealed content: the
@@ -284,6 +271,19 @@ class ServicePersistenceManager(
     // (LongParameterList), walks the conversation-then-message write in one place
     // (LongMethod), and bails out early on each independent reason not to store
     // something — no identity, blocked peer, unknown sender, duplicate (ReturnCount).
+
+    /**
+     * Persist a received message to the database.
+     * Called from EventHandler.handleMessageEvent() in the service process.
+     *
+     * This includes identity scoping to ensure messages are saved to the correct identity.
+     *
+     * This is a suspend function that completes before returning, ensuring the message
+     * is fully persisted before sync completion is reported to the UI.
+     *
+     * @return true if the message was persisted (or already exists), false if blocked or error.
+     *         The caller should only broadcast to the app process if this returns true.
+     */
     @Suppress("LongParameterList", "LongMethod", "ReturnCount")
     suspend fun persistMessage(
         messageHash: String,
