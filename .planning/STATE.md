@@ -23,6 +23,11 @@ the rewritten migration path has never run on a device. **Nobody should call thi
 stable until an upgrade from a plaintext database has been tried on a phone** — the
 path is covered by unit tests only, which cannot exercise real SQLCipher.
 
+Quality gates, in the order that matters: `ktlintSourceCheck` is the gate on Kotlin
+sources — `ktlintCheck` is the Gradle plugin's own task, sees only `.kts`, and is
+advisory (`build.gradle.kts:68`). Running only the advisory one and calling ktlint
+clean is how 53 violations reached CI on 2026-12-22. Before saying a tree is clean,
+run what CI runs: `./gradlew ktlintCheck ktlintSourceCheck detekt` plus the tests.
 Gradle on this machine: the daemon's 6 GiB heap does not fit beside the rest of 16 GiB.
 Two builds at once, or tests plus a release assemble, crash the JVM. Run one at a time,
 and for a release build pass `-Dorg.gradle.jvmargs="-Xmx3584m" --max-workers=2`.
